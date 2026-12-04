@@ -66,7 +66,6 @@ public:
         presetBox.onChange = [this] { loadSelectedPreset(); };
         savePresetButton.onClick = [this] { savePreset(); };
         loadInstrumentButton.onClick = [this] { chooseInstrument(); };
-        synthButton.onClick = [this] { sel().setInstrument (nullptr); showInstrumentName(); log ("Track " + juce::String (song.selected + 1) + ": Synth"); };
         libraryButton.onClick = [this] { showLibraryMenu(); };
         pads.nameOf = [this] (int n) { const auto i = drums().instrument(); return Sfz::drumName (n, static_cast<InstrumentSound*> (i.get())); };
         pads.play = [this] (int ch, int note, bool down) { if (down) keyboardState.noteOn (ch, note, 0.8f); else keyboardState.noteOff (ch, note, 0.0f); }; // routed like the real pad
@@ -74,7 +73,7 @@ public:
         pads.onLearnt = [this] { learnPadsButton.setButtonText ("Learn pads"); savePads(); log ("Pads learnt and saved: they now play the drum track."); };
         padsLabel.setText ("Drums", juce::dontSendNotification);
         padLayout.addItemList ({ "4 x 4", "2 x 8" }, 1);
-        padLayout.onChange = [this] { pads.wide = padLayout.getSelectedItemIndex() == 1; pads.repaint(); savePads(); };
+        padLayout.onChange = [this] { pads.wide = padLayout.getSelectedItemIndex() == 1; resized(); pads.repaint(); savePads(); }; // 2 x 8 takes less height
         learnPadsButton.onClick = [this]
         {
             if (pads.learning >= 0) { pads.learning = -1; loadPads(); learnPadsButton.setButtonText ("Learn pads"); log ("Pad learning cancelled."); }
@@ -83,13 +82,7 @@ public:
         };
         stepsButton.setClickingTogglesState (true);
         stepsButton.setTooltip ("Step sequencer: click the squares to build a one-bar drum pattern, repeated over the bars");
-        stepsButton.onClick = [this]
-        {
-            const bool on = stepsButton.getToggleState();
-            refreshSteps();
-            steps.setVisible (on); stepBars.setVisible (on);
-            pads.setVisible (! on); padLayout.setVisible (! on); learnPadsButton.setVisible (! on);
-        };
+        stepsButton.onClick = [this] { refreshSteps(); updatePanels(); };
         stepBars.setRange (1.0, 64.0, 1.0);
         stepBars.setValue (4.0, juce::dontSendNotification);
         stepBars.setTextValueSuffix (" bars");
@@ -102,9 +95,8 @@ public:
             c->setWantsKeyboardFocus (false);
             addAndMakeVisible (c);
         }
-        steps.setVisible (false); stepBars.setVisible (false);
         showInstrumentName();
-        for (auto* c : std::initializer_list<juce::Component*> { &presetBox, &savePresetButton, &libraryButton, &loadInstrumentButton, &synthButton, &instrumentLabel })
+        for (auto* c : std::initializer_list<juce::Component*> { &presetBox, &savePresetButton, &libraryButton, &loadInstrumentButton, &instrumentLabel })
         {
             c->setWantsKeyboardFocus (false);
             addAndMakeVisible (c);
@@ -115,7 +107,7 @@ public:
         monitor.setReadOnly (true);
         monitor.setFont (juce::Font (juce::Font::getDefaultMonospacedFontName(), 14.0f, juce::Font::plain));
         keyboard.setKeyPressBaseOctave (5); // computer keys A..K play from middle C (MIDI 60)
-        for (auto* b : { &recButton, &playButton, &stopButton, &wavButton, &openMidiButton, &folderButton })
+        for (auto* b : { &recButton, &playButton, &stopButton, &fileButton })
         {
             b->setWantsKeyboardFocus (false); // keep computer keys playing the on-screen piano
             addAndMakeVisible (b);
@@ -125,10 +117,7 @@ public:
         recButton.onClick = [this] { startRecording(); };
         playButton.onClick = [this] { startPlayback(); };
         stopButton.onClick = [this] { stopAll(); };
-        wavButton.onClick = [this] { exportWav(); };
-        openMidiButton.onClick = [this] { chooseMidiFile(); };
-        folderButton.onClick = [] { takesFolder().createDirectory(); takesFolder().startAsProcess(); };
-        wavButton.setButtonText ("Export song");
+        fileButton.onClick = [this] { showFileMenu(); };
 
         // Song: tracks view, tempo, metronome, more tracks
         songView.trackName = [this] (int i) { return trackName (i); };
@@ -159,16 +148,24 @@ public:
             selectTrack (song.count - 1);
             songView.repaint();
         };
-        songHint.setText ("Click a track to select it  |  drop audio files on it  |  Ctrl+wheel: zoom", juce::dontSendNotification);
-        editNotesButton.setClickingTogglesState (true);
-        editNotesButton.onClick = [this]
-        {
-            const bool on = editNotesButton.getToggleState();
-            roll.setVisible (on); songView.setVisible (! on);
-            loadRoll();
-            songHint.setText (on ? "Click: add  |  drag: move / stretch  |  right-click: delete  |  wheel: up-down, Shift: time, Ctrl: zoom"
-                                 : "Click a track to select it  |  drop audio files on it  |  Ctrl+wheel: zoom", juce::dontSendNotification);
-        };
+        // The SONG panel shows one view at a time, the bottom panel one tab at a time
+        tracksTab.onClick = [this] { showView (0); };
+        editNotesButton.onClick = [this] { showView (1); };
+        tracksTab.setTooltip ("The tracks over time: select, mute, solo, drop audio files");
+        editNotesButton.setTooltip ("Piano roll of the selected track: add, move, stretch and delete notes");
+        soundTab.onClick = [this] { drumsTab.setToggleState (false, juce::dontSendNotification); updatePanels(); };
+        drumsTab.onClick = [this] { drumsTab.setToggleState (true, juce::dontSendNotification); updatePanels(); };
+        soundTab.setTooltip ("Instrument, preset and knobs of the selected track");
+        drumsTab.setTooltip ("Drum kit, pads and step sequencer (the pads always play the drum track)");
+        allControlsButton.setClickingTogglesState (true);
+        allControlsButton.setTooltip ("Show every knob: oscillators, envelope, filter, LFO, effects");
+        allControlsButton.onClick = [this] { updatePanels(); };
+        keyboardButton.setClickingTogglesState (true);
+        keyboardButton.setToggleState (true, juce::dontSendNotification);
+        keyboardButton.setTooltip ("Show or hide the on-screen piano");
+        keyboardButton.onClick = [this] { updatePanels(); if (keyboard.isVisible()) keyboard.grabKeyboardFocus(); };
+        for (auto* b : { &tracksTab, &editNotesButton, &soundTab, &drumsTab, &allControlsButton, &keyboardButton })
+            b->setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff2d6f99));
         roll.onCommit = [this] { commitRoll(); };
         quantizeButton.onClick = [this] { quantizeTrack(); };
         undoButton.onClick = [this] { undo (false); };
@@ -182,12 +179,7 @@ public:
         loopBars.setTextValueSuffix (" bars");
         quantizeButton.setTooltip ("Move the selected track's notes to the nearest 1/16");
         roll.setVisible (false);
-        saveSongButton.onClick = [this] { chooseSaveSong(); };
-        openSongButton.onClick = [this] { chooseOpenSong(); };
-        newSongButton.onClick = [this] { chooseNewSong(); };
-        setDefaultButton.onClick = [this] { saveDefault(); };
-        newSongButton.setTooltip ("Start again from the default sounds, effects and tracks (no notes)");
-        setDefaultButton.setTooltip ("Make the current sounds, effects, instruments and tracks the starting point of New song");
+        fileButton.setTooltip ("New, open, save and export songs, MIDI files");
         songHint.setColour (juce::Label::textColourId, juce::Colours::grey);
 
         // Drums section (by the pads) and what the keys play (by the keyboard)
@@ -198,7 +190,7 @@ public:
             if (id == 1) { sel().setInstrument (nullptr); instrumentFiles[(size_t) song.selected.load()] = juce::File(); showInstrumentName(); }
             else if (id >= 100 && id - 100 < installedFiles.size()) loadInstrumentFile (installedFiles[id - 100]);
         };
-        keysLabel.setText ("Keys play:", juce::dontSendNotification);
+        keysLabel.setText ("Instrument", juce::dontSendNotification);
         drumVolume.setRange (0.0, 1.0);
         drumVolume.setValue (drums().params.gain.load(), juce::dontSendNotification);
         drumVolume.onValueChange = [this] { drums().params.gain = (float) drumVolume.getValue(); if (song.selected == drumTrack) for (auto& r : refreshers) r(); };
@@ -211,8 +203,9 @@ public:
         status.setFont (juce::Font (12.0f));
         for (auto* c : std::initializer_list<juce::Component*> { &monitor, &keyboard, &status, &songView, &bpmSlider, &clickToggle,
                                                                  &addTrackButton, &songHint, &kitBox, &keysBox, &keysLabel, &drumVolume, &masterVolume, &masterLabel,
-                                                                 &saveSongButton, &openSongButton, &settingsButton, &logButton, &lastLog,
-                                                                 &editNotesButton, &quantizeButton, &undoButton, &redoButton, &loopToggle, &loopBars, &voiceButton, &newSongButton, &setDefaultButton })
+                                                                 &settingsButton, &logButton, &lastLog,
+                                                                 &editNotesButton, &quantizeButton, &undoButton, &redoButton, &loopToggle, &loopBars, &voiceButton,
+                                                                 &tracksTab, &soundTab, &drumsTab, &allControlsButton, &keyboardButton })
         {
             if (c != &keyboard) c->setWantsKeyboardFocus (false);
             addAndMakeVisible (c);
@@ -220,6 +213,10 @@ public:
         roll.setWantsKeyboardFocus (false);
         addChildComponent (roll);
         monitor.setVisible (false);
+        setWantsKeyboardFocus (true);              // Space and Delete still work with the piano hidden (the timer gives focus here)
+        setMouseClickGrabsKeyboardFocus (false);   // ...but a click on the background doesn't take it from the piano
+        showView (0);
+        updatePanels();
         if (deviceManager.getCurrentAudioDevice() == nullptr) juce::MessageManager::callAsync ([safe = SafePointer<MainComponent> (this)] { if (safe != nullptr) safe->openSettings(); });
         refreshInstrumentBoxes();
         loadDefaultKit();
@@ -318,98 +315,180 @@ public:
     {
         panels.clear();
         auto r = getLocalBounds();
-        auto bar = r.removeFromTop (barH).reduced (8, 7); // transport, tempo, files, settings
-        for (auto* b : { &recButton, &playButton, &stopButton }) { b->setBounds (bar.removeFromLeft (64)); bar.removeFromLeft (4); }
+        auto bar = r.removeFromTop (barH).reduced (8, 7); // transport (with the voice), tempo, master | file menu, audio settings
+        for (auto [b, w] : { std::pair<juce::Component*, int> { &recButton, 64 }, { &voiceButton, 90 }, { &playButton, 64 }, { &stopButton, 64 } })
+        { b->setBounds (bar.removeFromLeft (w)); bar.removeFromLeft (4); }
         bar.removeFromLeft (12);
         bpmSlider.setBounds (bar.removeFromLeft (140));
         bar.removeFromLeft (6);
         clickToggle.setBounds (bar.removeFromLeft (64));
         masterLabel.setBounds (bar.removeFromLeft (46));
-        masterVolume.setBounds (bar.removeFromLeft (74)); // wider squeezes "Open song" at 1280 px
-        logButton.setBounds (bar.removeFromRight (56));
-        bar.removeFromRight (4);
+        masterVolume.setBounds (bar.removeFromLeft (120));
         settingsButton.setBounds (bar.removeFromRight (120));
-        bar.removeFromRight (16);
-        for (auto* b : { &folderButton, &wavButton, &openMidiButton, &saveSongButton, &openSongButton }) { b->setBounds (bar.removeFromRight (100)); bar.removeFromRight (4); }
+        bar.removeFromRight (6);
+        fileButton.setBounds (bar.removeFromRight (80));
 
-        auto foot = r.removeFromBottom (footH).reduced (10, 1); // last message | diagnostics
+        auto foot = r.removeFromBottom (footH).reduced (10, 1); // keyboard toggle | last message | diagnostics | log
+        keyboardButton.setBounds (foot.removeFromLeft (84).reduced (0, 4));
+        foot.removeFromLeft (10);
+        logButton.setBounds (foot.removeFromRight (56).reduced (0, 4));
+        foot.removeFromRight (10);
         status.setBounds (foot.removeFromRight (foot.getWidth() / 2));
         lastLog.setBounds (foot);
 
         r.reduce (8, 6);
-        keyboard.setBounds (r.removeFromBottom (110));
-        auto keysRow = r.removeFromBottom (32).withTrimmedBottom (6); // what the keys play (the selected track's instrument)
-        keysLabel.setBounds (keysRow.removeFromLeft (76));
-        keysBox.setBounds (keysRow.removeFromLeft (340));
+        if (keyboardButton.getToggleState()) { keyboard.setBounds (r.removeFromBottom (110)); r.removeFromBottom (6); }
 
-        auto left = panel (r.removeFromLeft (360), "DRUMS", juce::Colour (0xfff0a030));
-        auto drumRow = left.removeFromTop (26); // kit + volume, for the pads
-        padsLabel.setBounds (drumRow.removeFromLeft (34));
-        drumVolume.setBounds (drumRow.removeFromRight (80));
-        drumRow.removeFromRight (6);
-        kitBox.setBounds (drumRow);
-        left.removeFromTop (4);
-        auto padHeader = left.removeFromTop (26);
-        stepsButton.setBounds (padHeader.removeFromLeft (60));
-        learnPadsButton.setBounds (padHeader.removeFromRight (130));
-        padHeader.removeFromRight (6);
-        padLayout.setBounds (padHeader.removeFromRight (80));
-        stepBars.setBounds (padHeader.withTrimmedLeft (10).removeFromRight (150));
-        left.removeFromTop (6);
-        pads.setBounds (left);
-        steps.setBounds (left);
-        r.removeFromLeft (8);
-
-        auto presetRow = r.removeFromTop (28);
-        presetBox.setBounds (presetRow.removeFromLeft (230));
-        presetRow.removeFromLeft (6);
-        savePresetButton.setBounds (presetRow.removeFromLeft (120));
-        presetRow.removeFromLeft (14);
-        libraryButton.setBounds (presetRow.removeFromLeft (90));
-        presetRow.removeFromLeft (6);
-        loadInstrumentButton.setBounds (presetRow.removeFromLeft (140));
-        presetRow.removeFromLeft (6);
-        synthButton.setBounds (presetRow.removeFromLeft (70));
-        presetRow.removeFromLeft (10);
-        instrumentLabel.setBounds (presetRow);
-        r.removeFromTop (6);
-        const auto groups = soundGroups();
-        auto slotsOf = [] (const SoundGroup& gr) { return gr.keys.size() + (gr.combo != nullptr ? 2 : 0) + (gr.view != nullptr ? 3 : 0); }; // a selector takes two slots, a view three
-        for (auto [from, to] : { std::pair { 0, 4 }, std::pair { 4, 8 } }) // two rows of sound panels
+        // Bottom panel: Sound or Drums of the selected track; its height follows what it shows
+        const bool drumsOn = drumsTab.getToggleState(), all = allControlsButton.getToggleState(), stepsOn = stepsButton.getToggleState();
+        auto bottom = r.removeFromBottom (28 + (drumsOn ? (stepsOn ? 360 : pads.wide ? 150 : 210) : (all ? 296 : 162)));
+        r.removeFromBottom (6);
+        auto tabs = bottom.removeFromTop (28).withTrimmedBottom (4);
+        soundTab.setBounds (tabs.removeFromLeft (80));
+        tabs.removeFromLeft (2);
+        drumsTab.setBounds (tabs.removeFromLeft (80));
+        tabs.removeFromLeft (12);
+        allControlsButton.setBounds (tabs.removeFromRight (110));
+        instrumentLabel.setBounds (tabs);
+        if (drumsOn)
         {
-            auto line = r.removeFromTop (128);
-            int slots = 0;
-            for (int g = from; g < to; ++g) slots += slotsOf (groups[(size_t) g]);
-            const int w = (line.getWidth() - 6 * (to - from - 1)) / juce::jmax (1, slots);
-            for (int g = from; g < to; ++g)
+            auto d = panel (bottom, "DRUMS", juce::Colour (0xfff0a030));
+            auto row = d.removeFromTop (26); // kit + volume, steps, pad layout
+            padsLabel.setBounds (row.removeFromLeft (34));
+            kitBox.setBounds (row.removeFromLeft (300));
+            row.removeFromLeft (6);
+            drumVolume.setBounds (row.removeFromLeft (100));
+            row.removeFromLeft (12);
+            stepsButton.setBounds (row.removeFromLeft (60));
+            row.removeFromLeft (6);
+            stepBars.setBounds (row.removeFromLeft (150));
+            learnPadsButton.setBounds (row.removeFromRight (130));
+            row.removeFromRight (6);
+            padLayout.setBounds (row.removeFromRight (80));
+            d.removeFromTop (6);
+            steps.setBounds (d);
+            pads.setBounds (d.withWidth (juce::jmin (d.getWidth(), pads.wide ? 1100 : 560)));
+        }
+        else
+        {
+            auto row = bottom.removeFromTop (28); // what the keys play on this track, its presets
+            keysLabel.setBounds (row.removeFromLeft (72));
+            keysBox.setBounds (row.removeFromLeft (280));
+            row.removeFromLeft (14);
+            presetBox.setBounds (row.removeFromLeft (220));
+            row.removeFromLeft (6);
+            savePresetButton.setBounds (row.removeFromLeft (110));
+            row.removeFromLeft (14);
+            libraryButton.setBounds (row.removeFromLeft (90));
+            row.removeFromLeft (6);
+            loadInstrumentButton.setBounds (row.removeFromLeft (140));
+            bottom.removeFromTop (6);
+            if (! all)
             {
-                const auto& gr = groups[(size_t) g];
-                const int n = slotsOf (gr);
-                auto area = panel (g == to - 1 ? line : line.removeFromLeft (n * w), gr.title, gr.colour).withTrimmedTop (18); // 18: knob labels
-                line.removeFromLeft (6);
-                const int sw = area.getWidth() / n;
-                if (gr.combo != nullptr) gr.combo->setBounds (area.removeFromLeft (2 * sw).withSizeKeepingCentre (2 * sw - 12, 26));
-                if (gr.view != nullptr) gr.view->setBounds (area.withTop (area.getY() - 18)); // no knob labels above it
-                for (auto& key : gr.keys) knobs_.at (key).slider->setBounds (area.removeFromLeft (sw));
+                const int n = (int) std::size (simpleKnobs), sw = juce::jmin (100, (bottom.getWidth() - 12) / n);
+                auto line = panel (bottom.removeFromTop (128).withWidth (n * sw + 12), "SOUND", juce::Colour (0xff3fa7d6)).withTrimmedTop (18); // 18: knob labels
+                for (auto* key : simpleKnobs) knobs_.at (key).slider->setBounds (line.removeFromLeft (sw));
             }
-            r.removeFromTop (6);
+            const auto groups = soundGroups();
+            auto slotsOf = [] (const SoundGroup& gr) { return gr.keys.size() + (gr.combo != nullptr ? 2 : 0) + (gr.view != nullptr ? 3 : 0); }; // a selector takes two slots, a view three
+            for (auto [from, to] : { std::pair { 0, 4 }, std::pair { 4, 8 } }) // every knob: two rows of sound panels
+            {
+                if (! all) break;
+                auto line = bottom.removeFromTop (128);
+                int slots = 0;
+                for (int g = from; g < to; ++g) slots += slotsOf (groups[(size_t) g]);
+                const int w = (line.getWidth() - 6 * (to - from - 1)) / juce::jmax (1, slots);
+                for (int g = from; g < to; ++g)
+                {
+                    const auto& gr = groups[(size_t) g];
+                    const int n = slotsOf (gr);
+                    auto area = panel (g == to - 1 ? line : line.removeFromLeft (n * w), gr.title, gr.colour).withTrimmedTop (18); // 18: knob labels
+                    line.removeFromLeft (6);
+                    const int sw = area.getWidth() / n;
+                    if (gr.combo != nullptr) gr.combo->setBounds (area.removeFromLeft (2 * sw).withSizeKeepingCentre (2 * sw - 12, 26));
+                    if (gr.view != nullptr) gr.view->setBounds (area.withTop (area.getY() - 18)); // no knob labels above it
+                    for (auto& key : gr.keys) knobs_.at (key).slider->setBounds (area.removeFromLeft (sw));
+                }
+                bottom.removeFromTop (6);
+            }
         }
 
         auto songArea = panel (r, "SONG", juce::Colour (0xff3fa7d6));
         auto songHeader = songArea.removeFromTop (26);
-        addTrackButton.setBounds (songHeader.removeFromLeft (80));
-        songHeader.removeFromLeft (6);
-        for (auto [b, w] : { std::pair<juce::Component*, int> { &editNotesButton, 90 }, { &quantizeButton, 80 }, { &undoButton, 56 }, { &redoButton, 56 }, { &loopToggle, 54 }, { &loopBars, 118 }, { &voiceButton, 96 } })
+        for (auto* b : { &tracksTab, &editNotesButton }) { b->setBounds (songHeader.removeFromLeft (70)); songHeader.removeFromLeft (2); }
+        songHeader.removeFromLeft (14);
+        for (auto [b, w] : { std::pair<juce::Component*, int> { &addTrackButton, 80 }, { &undoButton, 56 }, { &redoButton, 56 }, { &loopToggle, 54 }, { &loopBars, 118 }, { &quantizeButton, 80 } })
         { b->setBounds (songHeader.removeFromLeft (w)); songHeader.removeFromLeft (6); }
-        setDefaultButton.setBounds (songHeader.removeFromRight (90));
-        songHeader.removeFromRight (6);
-        newSongButton.setBounds (songHeader.removeFromRight (90));
-        songHeader.removeFromLeft (4);
         songHint.setBounds (songHeader);
         songArea.removeFromTop (4);
         songView.setBounds (songArea);
         roll.setBounds (songArea);
         monitor.setBounds (songArea);
+    }
+
+    // The SONG panel shows one view: 0 the tracks, 1 the notes of the selected track
+    void showView (int v)
+    {
+        tracksTab.setToggleState (v == 0, juce::dontSendNotification);
+        editNotesButton.setToggleState (v == 1, juce::dontSendNotification);
+        if (v == 1) loadRoll();
+        roll.setVisible (v == 1);
+        songView.setVisible (v == 0);
+        quantizeButton.setVisible (v == 1);
+        songHint.setText (v == 0 ? "Click a track to select it  |  drop audio files on it  |  Ctrl+wheel: zoom"
+                                 : "Click: add  |  drag: move / stretch  |  right-click: delete  |  wheel: up-down, Shift: time, Ctrl: zoom", juce::dontSendNotification);
+    }
+
+    // What the bottom panel and the keyboard show: one tab at a time, every knob only on request.
+    static constexpr const char* simpleKnobs[] = { "gain", "pan", "cutoff", "attack", "release", "reverbMix", "delayMix" };
+    void updatePanels()
+    {
+        const bool drumsOn = drumsTab.getToggleState(), all = allControlsButton.getToggleState(), stepsOn = stepsButton.getToggleState();
+        soundTab.setToggleState (! drumsOn, juce::dontSendNotification);
+        for (auto* c : std::initializer_list<juce::Component*> { &keysLabel, &keysBox, &presetBox, &savePresetButton, &libraryButton, &loadInstrumentButton, &allControlsButton })
+            c->setVisible (! drumsOn);
+        for (auto& gr : soundGroups())
+        {
+            for (auto& key : gr.keys)
+                knobs_.at (key).slider->setVisible (! drumsOn && (all || std::any_of (std::begin (simpleKnobs), std::end (simpleKnobs), [&] (const char* k) { return key == k; })));
+            if (gr.combo != nullptr) gr.combo->setVisible (! drumsOn && all);
+            if (gr.view != nullptr) gr.view->setVisible (! drumsOn && all);
+        }
+        for (auto* c : std::initializer_list<juce::Component*> { &padsLabel, &kitBox, &drumVolume, &stepsButton }) c->setVisible (drumsOn);
+        steps.setVisible (drumsOn && stepsOn);
+        stepBars.setVisible (drumsOn && stepsOn);
+        for (auto* c : std::initializer_list<juce::Component*> { &pads, &padLayout, &learnPadsButton }) c->setVisible (drumsOn && ! stepsOn);
+        keyboard.setVisible (keyboardButton.getToggleState());
+        resized();
+        repaint();
+    }
+
+    void showFileMenu()
+    {
+        juce::PopupMenu m;
+        m.addItem (1, "New song (default sounds, no notes)");
+        m.addItem (2, "Open song...");
+        m.addItem (3, "Save song...");
+        m.addSeparator();
+        m.addItem (4, "Open MIDI file...");
+        m.addItem (5, "Export song as WAV...");
+        m.addSeparator();
+        m.addItem (6, "Make the current sounds and tracks the default for New song");
+        m.addItem (7, "Open the LocalMIDIStudio folder");
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&fileButton), [this] (int item)
+        {
+            switch (item)
+            {
+                case 1: chooseNewSong(); break;
+                case 2: chooseOpenSong(); break;
+                case 3: chooseSaveSong(); break;
+                case 4: chooseMidiFile(); break;
+                case 5: exportWav(); break;
+                case 6: saveDefault(); break;
+                case 7: takesFolder().createDirectory(); takesFolder().startAsProcess(); break;
+                default: break;
+            }
+        });
     }
 
     void openSettings() // audio device, sample rate, buffer, MIDI inputs, test tone
@@ -467,7 +546,11 @@ private:
     void timerCallback() override
     {
         // focus back to the piano whenever nothing has it (after a dialog or a click elsewhere): computer keys and Space keep working
-        if (keyboard.isShowing() && juce::Component::getCurrentlyFocusedComponent() == nullptr && getPeer() != nullptr && getPeer()->isFocused()) keyboard.grabKeyboardFocus();
+        if (juce::Component::getCurrentlyFocusedComponent() == nullptr && getPeer() != nullptr && getPeer()->isFocused())
+        {
+            if (keyboard.isShowing()) keyboard.grabKeyboardFocus();
+            else grabKeyboardFocus(); // piano hidden: Space and Delete come here
+        }
         const double pos = song.position.load();
         if (playing && ! recording && pos > song.length() + 2.0) stopTransport(); // played to the end (+ release tails)
         songView.setPlayhead ((playing || recording) ? pos : -1.0);
@@ -1787,7 +1870,8 @@ private:
     void showInstrumentName() // everything that names the instruments: top label, pickers, pads, track rows
     {
         const auto inst = sel().instrument();
-        instrumentLabel.setText (inst != nullptr ? static_cast<InstrumentSound*> (inst.get())->name : juce::String ("Synth"), juce::dontSendNotification);
+        instrumentLabel.setText ("Track " + trackName (song.selected), juce::dontSendNotification); // e.g. "Track 1 Keys: Synth": what the panel below edits
+        keysBox.setTextWhenNothingSelected (inst != nullptr ? static_cast<InstrumentSound*> (inst.get())->name : juce::String ("Synth")); // a file outside the library
         auto idOf = [this] (int track) { const int k = installedFiles.indexOf (instrumentFiles[(size_t) track]);
                                          return song.tracks[(size_t) track]->engine.instrument() == nullptr ? 1 : k >= 0 ? 100 + k : 0; };
         keysBox.setSelectedId (idOf (song.selected), juce::dontSendNotification);
@@ -1809,7 +1893,9 @@ private:
 
     void selectTrack (int i)
     {
+        const bool changed = i != song.selected.load();
         song.selected = i;
+        if (changed) { drumsTab.setToggleState (i == drumTrack, juce::dontSendNotification); updatePanels(); } // the bottom panel follows the track
         for (auto& r : refreshers) r(); // knobs and menus now show this track's sound
         presetBox.setSelectedId (0, juce::dontSendNotification);
         showInstrumentName();
@@ -2015,7 +2101,7 @@ private:
     juce::AudioDeviceSelectorComponent selector;
     juce::ComboBox wave, filterType, lfoTarget, presetBox, osc2WaveBox;
     ShapeView shapeView;
-    juce::TextButton savePresetButton { "Save preset" }, loadInstrumentButton { "Load instrument..." }, synthButton { "Synth" };
+    juce::TextButton savePresetButton { "Save preset" }, loadInstrumentButton { "Load instrument..." };
     juce::Label instrumentLabel;
     juce::TextButton libraryButton { "Library..." };
     bool downloading = false;                                  // one download at a time (message thread)
@@ -2049,14 +2135,14 @@ private:
     juce::int64 lastHits = 0;
     float shownPeak = 0.0f;
 
-    juce::TextButton recButton { "Rec" }, playButton { "Play" }, stopButton { "Stop" },
-                     wavButton { "Export WAV" }, openMidiButton { "Open MIDI..." }, folderButton { "Open folder" };
+    juce::TextButton recButton { "Rec" }, playButton { "Play" }, stopButton { "Stop" }, fileButton { "File" };
     SongView songView { song, take, takeLock };
     juce::Slider bpmSlider { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
     juce::ToggleButton clickToggle { "Click" };
     juce::Slider masterVolume { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
     juce::Label masterLabel { {}, "Master" };
-    juce::TextButton addTrackButton { "+ Track" }, saveSongButton { "Save song" }, openSongButton { "Open song" }, newSongButton { "New song" }, setDefaultButton { "Set default" };
+    juce::TextButton addTrackButton { "+ Track" };
+    juce::TextButton tracksTab { "Tracks" }, soundTab { "Sound" }, drumsTab { "Drums" }, allControlsButton { "All controls" }, keyboardButton { "Keyboard" };
     juce::File songFile; // where the song was last saved or opened
     juce::Label songHint;
     DrumPads pads;
@@ -2070,7 +2156,7 @@ private:
     juce::Slider stepBars { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
     juce::MidiMessageSequence stepsWritten; // the last clip the grid wrote: if the drum clip still equals it, the grid owns it
     PianoRoll roll;
-    juce::TextButton editNotesButton { "Edit notes" }, quantizeButton { "Quantize" }, undoButton { "Undo" }, redoButton { "Redo" };
+    juce::TextButton editNotesButton { "Notes" }, quantizeButton { "Quantize" }, undoButton { "Undo" }, redoButton { "Redo" };
     Notes::History history;
     juce::ToggleButton loopToggle { "Loop" };
     juce::TextButton voiceButton { "Rec voice" };

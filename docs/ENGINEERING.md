@@ -367,3 +367,36 @@ Recording / WAV export (master prompt Phase 5) slots in after P0 and before P2 e
 - a track's files together are capped at 30 min in memory;
 - deleting regions doesn't free their samples until the song is reopened (the saved WAV holds the whole pool);
 - tracks 1 and 2 can't be deleted (keys and the drums the pads play), only cleared.
+
+## C31 — Simpler window (one view, one panel at a time)
+
+**Asked for:** the window was too crowded to be simple to use. From the user's side, find a visual solution. A mockup was approved first.
+
+**What changed (`Main.cpp` only, no engine change):**
+- **Top bar**: Rec, Rec voice (moved here from the SONG panel), Play, Stop, BPM, Click, Master, **File**, Audio settings. The **File** menu holds New song, Open song, Save song, Open MIDI file, Export song as WAV, Set default and Open folder. Their seven buttons are gone, and the menu calls the same functions.
+- **SONG panel**: tabs **Tracks / Notes**. `showView(v)` is the only place that decides what the panel shows. *Edit notes* became the *Notes* tab; *Quantize* shows only there.
+- **Bottom panel** (replaces the DRUMS column, the preset row and the 8 knob groups): tabs **Sound / Drums** for the selected track. It switches to Drums by itself when the selection changes to the drum track, and back to Sound for any other track. Re-clicking the same track keeps the tab the user chose.
+  - Sound shows the instrument picker (the old *Keys play*, renamed *Instrument*; it replaces the *Synth* button), the presets, Library, Load instrument, and 7 knobs: Volume, Pan, Cutoff, Attack, Release, Reverb mix, Delay mix.
+  - **All controls** brings back the 8 groups as before.
+  - Drums shows the kit, volume, Steps, pad layout, Learn pads, and the pads or the step grid.
+  - `updatePanels()` sets every visibility; the panel height follows the content (162 / 296 / 150–210 / 360 px).
+- **Footer**: **Keyboard** shows or hides the piano. With it hidden, the timer gives focus to MainComponent so Space and Delete still work; clicks don't take focus from the piano. **Log** moved here.
+- The tab row names the track being edited ("Track 1 Keys: Synth"); loading and download progress shows there too.
+- Always-visible controls went from about 80 to about 35. The SONG panel went from 264 px to 396 px tall at 1280×800 with the piano shown (computed from the layout).
+- README rewritten around the new window: what the app does, what you need, a 4-step start, new screenshots.
+
+**Measured / checked:**
+- The app builds with no warnings; `ALL TESTS PASSED` (the tests don't cover the GUI).
+- On screen, with `house.mid`: File → Open MIDI file loads it into 4 tracks; selecting track 2 switches to Drums (4×4 pads); the Notes tab shows the piano roll with Quantize; All controls shows the 8 groups. No overlap or clipped label in those four views (they are the README screenshots).
+- GUI process CPU: 0.9 % of a core minimised, 5.8 % visible and idle. The SONG view repaints at 30 Hz as before; it is bigger now, and the old figure wasn't measured.
+
+**Not verified:**
+- Steps, the 2×8 pad layout, Save / Export from the File menu, the keyboard toggle and Space with the piano hidden: the user tries them.
+- **Unexplained:** earlier, the app process had used 26 min of CPU in 49 min of use, which wasn't reproduced idle afterwards. The cause wasn't checked.
+
+**Limits:**
+- tab, All controls and keyboard choices aren't remembered across runs;
+- the piano doesn't hide by itself when a MIDI keyboard is connected (the mockup mentioned it);
+- below about 1000 px wide, the top bar and the Sound row get tight.
+
+**Next:** the user tries every tab, then decide whether the panel choices should be saved.
