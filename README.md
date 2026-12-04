@@ -1,8 +1,8 @@
 <div align="center">
   <img width="700" src="assets/banner.svg" alt="Local MIDI Studio">
 
-An offline synthesizer, sampler and multitrack recorder with audio editing, for Windows.<br>
-Plug in any USB-MIDI keyboard, put on headphones and play: no accounts, no cloud, no network.
+**Play, record and mix music on your PC, completely offline.**<br>
+A synthesizer, drum machine and multitrack recorder in one small Windows app: no installation, no account, no internet.
 
 <img alt="License GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-f0a030?style=for-the-badge">
 <img alt="Windows" src="https://img.shields.io/badge/platform-Windows-3fa7d6?style=for-the-badge&logo=windows">
@@ -15,84 +15,137 @@ Plug in any USB-MIDI keyboard, put on headphones and play: no accounts, no cloud
 
 </div>
 
-## 🌃 Features
+## 🎵 What it does
 
-- 🎹 **Plug and play MIDI**: keyboards are detected and enabled on hot-plug; notes, velocity, pitch bend, mod wheel and sustain pedal.
-- 🔊 **32-voice synth**: band-limited saw / square / pulse / triangle, sine, noise, a second detunable oscillator; ADSR, resonant LP/HP/BP filter, LFO (vibrato, wah, tremolo, PWM).
-- 🎻 **Sampler**: opens `.sfz` libraries and single audio files; a built-in library menu downloads free CC0 instruments.
-- 🥁 **Drum pads and step sequencer**: 16 on-screen pads that learn your hardware pads, and a 16-step grid to build beats.
-- 🎚️ **Mixer and effects**: per-track volume, pan, chorus, delay and reverb, a master volume; presets and MIDI Learn on every knob.
-- 🎼 **Song mode**: up to 8 tracks, count-in and metronome, loop recording with overdub, piano roll with quantize, 50-level undo/redo, mute/solo, save/open songs.
-- 🎤 **Voice and audio files**: record your microphone into a track, or drag WAV/MP3/FLAC/Ogg files onto the timeline; move, trim, split and duplicate them, zoomed in with Ctrl+wheel.
-- 📂 **MIDI files**: open any `.mid` (channel 10 → drums), export the mix to 24-bit WAV.
-- 🎓 **Genre sketches**: a script writes house, hip hop, rock, bossa nova and reggae loops on separate tracks, to hear how each genre is built.
-- ⚡ **Real-time safe**: lock-free MIDI path, no allocation in the audio callback, a 30-minute stress test.
-- ✋ No telemetry, no accounts, no internet needed.
-- 📖 Open source (GPL-3.0).
+- 🎹 **Play sounds** with a USB-MIDI keyboard, the computer keyboard or the mouse: synths, pianos, strings, guitars and more.
+- 🥁 **Make beats** with 16 drum pads or a step grid.
+- 🎼 **Record songs** on up to 8 tracks, one instrument per track, and fix wrong notes afterwards.
+- 🎤 **Add your voice** from a microphone, or drop audio files (WAV, MP3, FLAC...) onto a track.
+- 💾 **Save and share**: open MIDI files, save your songs, export the mix as a WAV file.
 
-### ⬇️ Download
+Everything runs on your computer. Nothing is sent anywhere.
 
-Grab `LocalMIDIStudio-<version>-win64.exe` from the [Releases](../../releases/latest) page (Windows 10/11, 64-bit), or build it from source (below). It is a single file that needs only Windows system DLLs: copy it anywhere and run it. The latest release may be older than this page: build from source for everything described here.
+## ✅ What you need
 
-## 🚀 Getting started
+| | |
+|---|---|
+| 💻 **A PC** | Windows 10 or 11, 64-bit |
+| 🎧 **Headphones or speakers** | any kind |
+| 🎹 **A MIDI keyboard** | optional: any USB-MIDI keyboard works, without drivers. Without one, play with the computer keys or the on-screen piano. |
+| 🎤 **A microphone** | optional, only to record your voice |
 
-1. Plug the keyboard in by USB, before or after launching.
-2. **Audio settings** (top right) → **Output**: pick your headphones, press **Test** to hear a tone.
-3. Play. No keyboard? Click the on-screen piano or use the computer keys `A W S E D F T G Y H U J K` (middle C = A).
+## 🚀 Start in 4 steps
+
+1. **Download** `LocalMIDIStudio-<version>-win64.exe` from the [Releases](../../releases/latest) page. It is a single file: no installation, put it anywhere.
+2. **Open it.** If Windows SmartScreen warns about an unknown app, click *More info* → *Run anyway*.
+3. **Pick your headphones:** **Audio settings** (top right) → *Output* → your headphones, then press **Test**: you should hear a tone.
+4. **Play.** Plug in your keyboard (before or after opening the app), or use the computer keys `A W S E D F T G Y H U J K` (the `A` key is C). That's it.
+
+Want to hear a full song first? **File** → *Open MIDI file...* and press **Play**.
+
+> The latest release may be older than this page. To get everything described here, build from source (see below).
+
+## 🖥️ The window at a glance
+
+The window has three areas, top to bottom:
+
+| Area | What's in it |
+|---|---|
+| **Top bar** | **Rec**, **Rec voice**, **Play**, **Stop**, tempo (BPM), metronome (**Click**), **Master** volume. On the right: **File** (new, open, save, MIDI files, WAV export) and **Audio settings**. |
+| **SONG** | Your tracks. **Tracks** shows them all side by side; **Notes** opens the selected track's notes to edit them. |
+| **Sound / Drums** | How the selected track sounds. **Sound**: instrument, presets and 7 main knobs (**All controls** shows every knob). **Drums**: the drum kit and its pads. |
+
+At the bottom, **Keyboard** shows or hides the on-screen piano, and **Log** shows what the app is doing.
+
+<table>
+  <tr>
+    <td width="33%"><img src="assets/screenshot-drums.png" alt="Drums panel"></td>
+    <td width="33%"><img src="assets/screenshot-notes.png" alt="Notes editor"></td>
+    <td width="33%"><img src="assets/screenshot-sound.png" alt="All controls"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Drums</b>: select the drum track and the pads appear</td>
+    <td align="center"><b>Notes</b>: drag notes to fix them, <b>Quantize</b> puts them in time</td>
+    <td align="center"><b>All controls</b>: every knob, for shaping your own sounds</td>
+  </tr>
+</table>
+
+## 🎙️ Record your first song
+
+1. Click a track in **SONG** to select it (track 1 is for keys, track 2 for drums; **+ Track** adds more).
+2. Choose its sound in the **Sound** panel: an *Instrument* or one of the *Presets*.
+3. Press **Rec**, wait for the one-bar count-in, and play. Press **Stop** when done (or the **Space bar**).
+4. Press **Play** to listen. Wrong notes? Open **Notes**, drag them, or press **Quantize**.
+5. Select another track and record the next part while you hear the first one.
+6. **File** → *Save song* to keep it, or *Export song as WAV* to share it.
+
+## 📖 More details
 
 <details>
-<summary><h3 style="display: inline;">🎛️ Sounds, knobs and drums [click to expand]</h3></summary>
+<summary><h3 style="display: inline;">🎛️ Sounds and instruments [click to expand]</h3></summary>
 <hr/>
 
-- **Presets** (top): 9 built-in sounds; **Save preset** stores the current sound as `Documents\LocalMIDIStudio\Presets\<name>.json`, listed under *Yours*.
-- **Knob groups**: Oscillator (with *Tune* in semitones and *Fine* in cents), Osc 2 (a second waveform, tuned against the first; *Mix* blends it in), Envelope, Shape (what the sound looks like), Filter, LFO, Effects, Output. *LFO to* picks the target (Pitch = vibrato, Filter = wah, Volume = tremolo, Width = PWM on the *Pulse* wave); the **mod wheel** adds to *LFO depth*.
-- **MIDI Learn**: right-click any knob → *MIDI Learn*, then turn a knob or fader on the keyboard (saved in `%APPDATA%\LocalMIDIStudio\midi-map.json`). The sustain pedal (CC64) is never learned.
-- **Library...**: every installed `.sfz` in the library folder, plus free CC0 downloads (guitars, saxophones, cello, strings, tuba, double bass). *Choose library folder...* changes where they go.
-- **Load instrument...** opens an `.sfz` or an audio file (WAV/FLAC/OGG/AIFF, played from C4); **Synth** switches back.
-- **Drums** (left column): pick the kit and its volume. **Learn pads**: hit the pad lit in blue on screen, 16 in order, so the screen matches your hardware; right-click a pad to choose its sound. Give your pads their own MIDI channel (e.g. 10) if they share notes with the keys.
-- **Keys play:** (above the keyboard) picks the instrument of the selected track.
+- Every track has its own sound. The **Sound** panel always shows the selected track (its name is next to the tabs).
+- **Instrument**: the built-in synth, or a sampled instrument from the library.
+- **Presets**: 9 built-in sounds. **Save preset** stores the current sound as `Documents\LocalMIDIStudio\Presets\<name>.json`, listed under *Yours*.
+- **The 7 main knobs**: *Volume* and *Pan* (the track's level and left/right position), *Cutoff* (brighter / darker), *Attack* (how fast the sound starts), *Release* (how long it rings after you let go), *Reverb mix* and *Delay mix* (space and echo).
+- **All controls** shows every knob, grouped: Oscillator (with *Tune* in semitones and *Fine* in cents), Osc 2 (a second waveform; *Mix* blends it in), Envelope, Shape, Filter, LFO, Effects, Output. *LFO to* picks the target (Pitch = vibrato, Filter = wah, Volume = tremolo, Width = pulse width); the **mod wheel** adds to *LFO depth*.
+- **MIDI Learn**: right-click any knob → *MIDI Learn*, then turn a knob or fader on your keyboard (saved in `%APPDATA%\LocalMIDIStudio\midi-map.json`). The sustain pedal is never learned.
+- **Library...**: the installed `.sfz` instruments, plus free CC0 downloads (guitars, saxophones, cello, strings, tuba, double bass). *Choose library folder...* changes where they go.
+- **Load instrument...** opens an `.sfz` or a single audio file (WAV/FLAC/OGG/AIFF, played from C4).
 </details>
 
 <details>
-<summary><h3 style="display: inline;">🎼 Song mode and MIDI files [click to expand]</h3></summary>
+<summary><h3 style="display: inline;">🥁 Drums [click to expand]</h3></summary>
 <hr/>
 
-- **Tracks**: track 1 = Keys, track 2 = Drums; **+ Track** adds more (up to 8). Click a track to select it: keys, knobs, presets and *Keys play* act on it. Right-click a track's name to delete it (tracks 3 and up) or clear it. **M** / **S** = mute / solo.
-- **Rec** records the selected track after a one-bar count-in while the others play; **Stop** keeps the take. **Play** plays the song. **Space bar** = Play / Stop (also stops a recording).
-- **Loop**: tick it, pick the bars, press Rec: the bars repeat and every pass you play is added on top of the previous ones (you hear them while you play). Stop keeps it all in the track.
-- **Edit notes**: piano roll of the selected track: click to add, drag to move or stretch, right-click to delete. **Quantize** snaps it to 1/16, **Undo** / **Redo** go back and forth through the last 50 changes (takes too).
-- **Steps** (DRUMS panel): a 16-step grid, one row per pad sound; click squares to build a one-bar beat, set how many bars it repeats, press Play.
-- **Mixing**: *Volume* and *Pan* (Output knobs) belong to the selected track; *Master* (top bar) sets the level of all tracks, the exported song included. All three are saved in the song.
-- **Save song** / **Open song**: `.lmsong` files in `Documents\LocalMIDIStudio\Songs` (tempo, click, every track's sound, instrument, mute/solo, notes and audio). Every take is also saved to `Songs\autosave.lmsong`.
-- **Export song** writes the audible tracks to a 48 kHz / 24-bit WAV (metronome not included).
-- **Open MIDI...**: channel 10 → Drums, every other file track → its own track, file tempo → BPM.
-- **Genre sketches**: `python tools/genres.py` writes 8-bar loops to `Documents\LocalMIDIStudio\Genres`. Open one, give each track a sound, Play, then mute/solo to hear each ingredient. The patterns are plain text at the top of the script.
+- Selecting the drum track opens the **Drums** panel by itself; you can also open it with the **Drums** tab.
+- Pick the kit and its volume, then hit the pads with the mouse or with your keyboard's pads.
+- **Learn pads**: hit the pad lit in blue on screen, 16 in order, so the screen matches your hardware. Right-click a pad to choose its sound. If your pads share notes with the keys, give them their own MIDI channel (e.g. 10).
+- **Steps**: a 16-step grid, one row per pad sound. Click squares to build a one-bar beat, set how many bars it repeats, press **Play**.
+</details>
+
+<details>
+<summary><h3 style="display: inline;">🎼 Songs and MIDI files [click to expand]</h3></summary>
+<hr/>
+
+- **Tracks**: up to 8. **M** / **S** = mute / solo. Right-click a track's name to clear it or delete it (tracks 3 and up).
+- **Rec** records the selected track after a one-bar count-in while the others play; **Stop** keeps the take. **Space bar** = Play / Stop.
+- **Loop**: tick it, pick the bars, press Rec. The bars repeat and every pass you play is added on top of the previous ones.
+- **Notes**: click to add a note, drag to move or stretch it, right-click to delete it. **Quantize** snaps the notes to 1/16. **Undo** / **Redo** go through the last 50 changes (takes too).
+- **Mixing**: *Volume* and *Pan* belong to the selected track; **Master** (top bar) sets the level of the whole song, the export included. All are saved in the song.
+- **File** menu:
+  - *New song*, *Open song...*, *Save song...*: `.lmsong` files in `Documents\LocalMIDIStudio\Songs` (tempo, every track's sound, notes and audio). Every take is also saved to `Songs\autosave.lmsong`.
+  - *Open MIDI file...*: channel 10 goes to Drums, every other part to its own track, the file's tempo to BPM.
+  - *Export song as WAV...*: the audible tracks as a 48 kHz / 24-bit WAV (metronome not included).
+  - *Make the current sounds and tracks the default for New song*: a new song starts from them.
+  - *Open the LocalMIDIStudio folder*: opens `Documents\LocalMIDIStudio` in Explorer.
+- **Genre examples**: `python tools/genres.py` writes 8-bar house, hip hop, rock, bossa nova and reggae loops to `Documents\LocalMIDIStudio\Genres`. Open one, give each track a sound, Play, then mute/solo the tracks to hear how each style is built.
 </details>
 
 <details>
 <summary><h3 style="display: inline;">🎤 Voice and audio files [click to expand]</h3></summary>
 <hr/>
 
-- **Rec voice** (red button in the SONG panel): select a track, press it and sing after the count-in; press it again (or Stop) to finish. The first time it opens *Audio settings*: pick your microphone under *Input* (the status bar then shows `mic: ...`).
-- **Audio files**: drag WAV, MP3, FLAC, Ogg or AIFF files from Explorer onto a track; each plays from where you drop it (below the last track: a new track). A track holds several files.
-- **Editing**: drag a region to move it (Shift: snap to 1/16), drag its edges to cut the start or the end. Right-click a region: *Split here*, *Duplicate* (Ctrl+D), *Delete* (Del), *Untrim*. Cuts get a 5 ms fade, so they don't click.
-- **Zoom**: Ctrl+wheel over the SONG panel zooms around the mouse, the wheel scrolls in time, double-click on empty space shows the whole song. The ruler numbers the bars.
-- Voices and files go through the track's Volume, Pan and effects, and are in Export song. *Save song* keeps them as WAVs in the `Audio` folder next to the song; every voice take is also kept in `Songs\Audio\voice-<date>.wav`.
-- Audio edits are not in Undo (the original files stay on disk). Up to 32 regions and 30 minutes of audio per track.
+- **Rec voice** (top bar): select a track, press it and sing after the count-in; press it again (or Stop) to finish. The first time it opens *Audio settings*: pick your microphone under *Input*.
+- **Audio files**: drag WAV, MP3, FLAC, Ogg or AIFF files from Explorer onto a track; each plays from where you drop it (below the last track: a new track).
+- **Editing**: drag a clip to move it (Shift: snap to 1/16), drag its edges to cut the start or the end. Right-click a clip: *Split here*, *Duplicate* (Ctrl+D), *Delete* (Del), *Untrim*.
+- **Zoom**: Ctrl+wheel over SONG zooms around the mouse, the wheel scrolls in time, double-click on empty space shows the whole song.
+- Voices and files use the track's Volume, Pan and effects, and are in the WAV export. *Save song* keeps them as WAVs in the `Audio` folder next to the song.
+- Audio edits are not in Undo (the original files stay on disk). Up to 32 clips and 30 minutes of audio per track.
 </details>
 
 <details>
-<summary><h3 style="display: inline;">🩺 Latency and troubleshooting [click to expand]</h3></summary>
+<summary><h3 style="display: inline;">🩺 Problems and latency [click to expand]</h3></summary>
 <hr/>
 
-With *Windows Audio* (shared WASAPI) expect ~20 ms. For less: **Audio settings** → *Windows Audio (Exclusive Mode)* or *(Low Latency Mode)*, buffer 128–256 samples. ASIO is not compiled in (it needs the Steinberg ASIO SDK).
-
-| Symptom | Fix |
+| Problem | Fix |
 |---|---|
-| Keyboard not in "Active MIDI inputs" | Replug USB; close other apps holding the port (DAWs, browser MIDI pages): Windows MIDI ports are exclusive. |
-| Keyboard ticked, but keys do nothing | Windows put the USB port to sleep: Power Options → Advanced → USB settings → USB selective suspend → Disabled, then reboot. |
-| Notes arrive, no sound | Wrong output, Volume at 0 or Cutoff very low. Press **Test**. |
-| Crackles | Raise the buffer size; watch "underruns" in the status bar. |
+| No sound | **Audio settings** → *Output*: pick your headphones and press **Test**. Check that *Volume* and **Master** are not at 0. |
+| The keyboard is not listed | Unplug and replug the USB cable. Close other music apps or browser pages using MIDI: on Windows only one app at a time can use a MIDI port. |
+| The keyboard is listed but keys do nothing | Windows put the USB port to sleep: Power Options → Advanced → USB settings → USB selective suspend → Disabled, then restart. |
+| Crackles | **Audio settings** → raise the buffer size. |
+| Sound arrives late | With *Windows Audio* expect ~20 ms. For less: **Audio settings** → *Windows Audio (Exclusive Mode)* or *(Low Latency Mode)*, buffer 128–256 samples. |
 </details>
 
 <details>
