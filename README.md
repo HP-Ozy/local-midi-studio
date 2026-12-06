@@ -1,6 +1,9 @@
 <div align="center">
   <img width="700" src="assets/banner.svg" alt="Local MIDI Studio">
 
+### 💸 Don't buy plugins. Make your own instruments and effects, free.
+### 🎨 Don't adapt to the tool. Change the tool to fit your style.
+
 **Play, record and mix music on your PC, completely offline.**<br>
 A synthesizer, drum machine and multitrack recorder in one small Windows app: no installation, no account, no internet.
 
@@ -14,6 +17,19 @@ A synthesizer, drum machine and multitrack recorder in one small Windows app: no
 ![Local MIDI Studio](assets/screenshot.png)
 
 </div>
+
+## 🔓 Free, and really yours
+
+| | Local MIDI Studio | Typical paid plugin |
+|---|---|---|
+| 💸 **Price** | Free: every sound, knob and effect, no paid version | You pay for each one, or every month |
+| 🎛️ **Your own sounds** | Build them with the synth and its effects and save them as presets, or play your own recordings as an instrument | You start from what the maker decided |
+| 🎨 **The tool itself** | All the code is here: change the colours, the knobs, the layout, or add the instrument or effect you are missing | Closed: you can't change how it works |
+| 🔌 **Account and internet** | Never needed (internet only if you want to download extra free instruments) | Often needed to activate it |
+
+**Make it yours:** without programming, save your presets, load your own samples, tie any knob to your keyboard (*MIDI Learn*) and choose what a new song starts with. With some C++, change anything: the synth and its effects are in [`src/Synth.h`](src/Synth.h), the whole window is in [`src/Main.cpp`](src/Main.cpp).
+
+<sub>Instruments and effects live inside the app: it does not load or export VST plugins.</sub>
 
 ## 🎵 What it does
 
