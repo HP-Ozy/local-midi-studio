@@ -16,6 +16,7 @@ struct SynthParams
     std::atomic<float> chorusMix { 0.0f }, delayMix { 0.0f }, delayTime { 0.35f }, delayFeedback { 0.35f },
                        reverbMix { 0.0f }, reverbSize { 0.5f }; // effects: a mix of 0 switches the effect off
     std::atomic<float> pan { 0.0f };   // -1 left .. +1 right (balance: the far side fades, centre = x1 on both)
+    std::atomic<float> drive { 0.0f }; // dB of gain into the track's safety clip: above 0 it saturates, the output stays <= 1
     std::atomic<float> tune { 0.0f }, fine { 0.0f };          // whole voice: semitones, cents
     std::atomic<int> osc2Wave { 1 };                           // second oscillator, same waves as `wave`
     std::atomic<float> osc2Tune { 0.0f }, osc2Fine { 0.0f }, osc2Mix { 0.0f }; // relative to osc 1; mix 0 = osc 1 only
@@ -39,7 +40,7 @@ struct SynthParams
         f ("release", release, 0.001f, 8.0f);
         f ("cutoff", cutoff, 20.0f, 20000.0f); f ("resonance", resonance, 0.5f, 10.0f);
         f ("lfoRate", lfoRate, 0.1f, 20.0f);   f ("lfoDepth", lfoDepth, 0.0f, 1.0f); f ("pulseWidth", pulseWidth, 0.05f, 0.95f);
-        f ("gain", gain, 0.0f, 1.0f);      f ("pan", pan, -1.0f, 1.0f);
+        f ("gain", gain, 0.0f, 1.0f);      f ("pan", pan, -1.0f, 1.0f);       f ("drive", drive, 0.0f, 36.0f);
         f ("chorusMix", chorusMix, 0.0f, 1.0f);
         f ("delayMix", delayMix, 0.0f, 1.0f); f ("delayTime", delayTime, 0.02f, 1.5f); f ("delayFeedback", delayFeedback, 0.0f, 0.9f);
         f ("reverbMix", reverbMix, 0.0f, 1.0f); f ("reverbSize", reverbSize, 0.0f, 1.0f);
@@ -550,6 +551,8 @@ public:
         gainSmoothed.setCurrentAndTargetValue (params.gain);
         panSmoothed.reset (sampleRate, 0.02);
         panSmoothed.setCurrentAndTargetValue (params.pan);
+        driveSmoothed.reset (sampleRate, 0.02);
+        driveSmoothed.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (params.drive.load()));
 
         // Effects: everything allocated here, never on the audio thread; processed in chunks of <= maxChunk.
         rate = sampleRate;
@@ -578,13 +581,14 @@ public:
         applyEffects (buf, start, num);
         gainSmoothed.setTargetValue (params.gain);
         panSmoothed.setTargetValue (params.pan);
+        driveSmoothed.setTargetValue (juce::Decibels::decibelsToGain (params.drive.load())); // 0 dB = exactly 1: unchanged sound
         float blockPeak = 0;
         int hits = 0;
         auto* const* ch = buf.getArrayOfWritePointers();
         const bool stereo = buf.getNumChannels() == 2;
         for (int i = start; i < start + num; ++i)
         {
-            const float g = gainSmoothed.getNextValue(), p = panSmoothed.getNextValue();
+            const float g = gainSmoothed.getNextValue() * driveSmoothed.getNextValue(), p = panSmoothed.getNextValue();
             for (int c = 0; c < buf.getNumChannels(); ++c)
             {
                 // Balance pan: the signal is already stereo (reverb), so the far side fades and the centre stays x1 exactly
@@ -657,7 +661,9 @@ public:
     }
 
     // Linear up to 0.8 (-2 dBFS) so normal playing is untouched; above, a tanh knee with the same slope
-    // at the threshold that approaches 1.0 (reaches it only by float rounding). A safety net, not a sound.
+    // at the threshold that approaches 1.0 (reaches it only by float rounding). A safety net, not a sound,
+    // unless Drive pushes the signal into it on purpose: then it is the saturator.
+    // shortcut: no oversampling, so hard drive on bright sounds aliases; add 2x oversampling if that is heard.
     static float safetyClip (float x)
     {
         constexpr float t = 0.8f;
@@ -670,7 +676,7 @@ public:
     std::atomic<juce::int64> limiterHits { 0 }; // samples the safety clip has shaped, ever
     SynthParams params;
     juce::Synthesiser synth;
-    juce::SmoothedValue<float> gainSmoothed { 0.6f }, panSmoothed;
+    juce::SmoothedValue<float> gainSmoothed { 0.6f }, panSmoothed, driveSmoothed { 1.0f };
     juce::SynthesiserSound::Ptr current; // AnySound (synth) or an InstrumentSound (sampler)
 
     static constexpr int maxChunk = 512;

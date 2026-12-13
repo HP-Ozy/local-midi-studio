@@ -34,7 +34,7 @@ Rispondi all'utente in **italiano**, in modo semplice: non è un programmatore a
 - `MidiQueue.h`: coda MIDI lock-free. `Recording.h`: MIDI file, render offline, WAV, `readMidiParts`.
 - `Presets.h`: JSON e 9 preset di fabbrica. `MidiMap.h`: MIDI Learn CC → parametro. `Sfz.h`: un sottoinsieme di SFZ v2. `Library.h`: catalogo di 8 strumenti CC0 scaricabili.
 - `Song.h`:
-  - Song con 8 tracce preallocate; ognuna ha il suo SynthEngine e la sua clip in secondi;
+  - Song con 16 tracce preallocate (8 fino a C38); ognuna ha il suo SynthEngine e la sua clip in secondi;
   - PadRouter: pad → traccia Drums (traccia 2), lock-free;
   - count-in, metronomo, mixdown.
 - `SongFile.h`: file `.lmsong` in JSON, validato in una copia prima di applicarlo.
@@ -49,7 +49,7 @@ Rispondi all'utente in **italiano**, in modo semplice: non è un programmatore a
   - impostazioni audio; preset; MIDI Learn;
   - sampler SFZ con Salamander Grand Piano e una batteria in `F:\claude\samples`;
   - registrazione, esportazione WAV e salvataggio/apertura della canzone.
-- Song mode a 8 tracce, pad per la batteria, step sequencer, piano roll, quantize, undo.
+- Song mode a 16 tracce, pad per la batteria, step sequencer, piano roll, quantize, undo.
 - Stress test di 30 minuti superato.
 - Verificato sull'hardware vero dall'utente: solo **tasti VI49 → suono in cuffia**.
 

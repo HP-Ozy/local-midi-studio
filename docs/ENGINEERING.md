@@ -400,3 +400,134 @@ Recording / WAV export (master prompt Phase 5) slots in after P0 and before P2 e
 - below about 1000 px wide, the top bar and the Sound row get tight.
 
 **Next:** the user tries every tab, then decide whether the panel choices should be saved.
+
+## C33 — Drive (saturation per track) (05/12/2026)
+
+**Asked for:** "make the beat super saturated with loud sounds" in the app. Measured first with the real engine (a throwaway renderer: `SongFile::parse` + `Song::mixdown`): with Volume and master at max, a trap beat had its drum track at **−29.6 dBFS RMS** against **−9 / −11** for the synths, and only **2–8 %** of samples reached the clip. The sampler gives each hit 0.3 of full scale and nothing could push it further, so the drums could not be made loud and nothing could be saturated on purpose.
+
+**What changed:**
+- `SynthParams::drive`, 0…36 dB, in the `forEach` table (presets, songs, MIDI Learn, WAV export and the stress test's random knob moves get it). Applied as a gain with Volume and pan, **into the track's existing safety clip**, smoothed 20 ms. The tanh knee above 0.8 becomes the saturator; the output stays ≤ 1. Old presets and songs have no `drive`, so they keep 0 dB.
+- 0 dB = gain exactly 1.0, so the sound is **bit-identical** to before: THD −166.5 dB, chord −143.4 / −141.3 dB, unchanged.
+- GUI: **Drive** knob in the OUTPUT group of *All controls* (whole dB steps).
+- Start with a song: `"Local MIDI Studio.exe" <song.lmsong>` opens it instead of loading the last kit. It's either/or, because two async kit loads on track 2 would race. A normal start is unchanged. Uses `getCommandLineParameterArray()`: the first try used `getCommandLineParameters().unquoted().trim()`, which kept the closing quote because of the trailing space Windows leaves. Checked by launching with the beat: the song's kit (`ALL.sfz`) was loaded, which only `openSong` does. No automated test (the tests don't cover the GUI).
+
+**Tests** (`tests/RenderTest.cpp`): held sine A4, Volume 1. At 0 dB: peak **0.210**, crest **1.414** (a clean sine). At +36 dB: peak **1.000**, crest **1.017** (near-square), **+16.4 dB** louder. Drive 0 → +12 dB (still below the knee) is **1.00×** a clean sine on the click metric. **Negative controls** (same build, broken on purpose): drive not applied → +0.0 dB, the saturation check fails; drive ramp at 0 → **12.88×**, `clicks == 0` fails. `ALL TESTS PASSED`.
+
+**Cost:** one multiply per sample plus one `decibelsToGain` per block. CPU median 32 voices: LFO off **13.7 → 13.7** ms/s, filter 29.2 → 29.4, osc 2 17.3 → 17.4 (noise). Real device 2-minute stress (Drive in the random knob moves): worst block **0.915 ms** of 10, 0 over budget, 0 bad samples, peak 1.000, no leak.
+
+
+**Not verified:**
+- The knob by hand and the beat by ear: the user listens.
+- Aliasing at high Drive on bright sounds: the clip runs at the sample rate with no oversampling (`shortcut:` comment in `safetyClip`).
+- With Drive up, the master clip warning in the top bar lights up on purpose.
+
+**Limits:**
+- Volume sits before the clip, like Drive, so it sets how hard the track hits the clip and can't lower a saturated track afterwards; balance saturated tracks with Drive and the master.
+- No tone control or choice of curve.
+
+**Next:** the user listens; if the high end sounds harsh, add 2× oversampling around the clip.
+
+## C34 — Patterns and playlist (05/12/2026)
+
+**Asked for:** the piano roll, patterns and "facilities" of FL Studio; the user picked "patterns + full playlist". Similar functions, not FL's look, graphics or name.
+
+**Design:** the playlist **compiles into the tracks' ordinary clips**, so playback, WAV export, saving and the audio engine read `track.clip` as before. **The audio thread is unchanged** (no new code in `Song::render`), so there is no DSP change to measure before/after.
+- `src/Patterns.h` (no GUI): `Pattern { name, bars, parts[8] }` with times **in beats** (patterns follow the tempo), `Block { pattern, lane, bar }`, `Set`. `compile` places every block's parts at its bar; a note crossing the pattern's end is cut there, one starting at or after it is dropped. `part` = the current pattern from 0 (PAT), `store` = an edited clip back into it, `fromSong` = a song's notes as one pattern, `removeTrack`.
+- The mode follows the tab: **Notes / Steps / Rec** = the current pattern (PAT), looping through the existing `song.loopLen` (the loop-recording wrap, already tested); **Tracks / Playlist** = the whole song (SONG). Only in songs that have patterns.
+- **One hook:** `setClip()` in PAT stores the clip into the pattern and puts back the cut version, so the piano roll, Quantize, Steps, Rec (normal and loop), Undo/Redo and Clear edit the pattern with no change of their own.
+- Playlist view (8 lanes, bars, zoom/scroll, playhead; click = place, drag = move, right-click = Edit / Duplicate after it / Delete, double-click = open in Notes, Ctrl+D / Del) and a pattern picker + menu (New, Clone, Rename, Delete, Length 1/2/4/8/16).
+- Other places that touch clips: open song / MIDI file load or clear the patterns; delete track shifts the parts; Clear track in SONG asks, then clears that track in the current pattern; BPM change recompiles; WAV export switches to SONG first.
+- `.lmsong`: optional `"patterns"` and `"playlist"`, validated like events (pattern index, lane 0–7, bar 0–1023, length 1–1024). Track `"events"` are written **compiled**, so an older app plays the same song. Format version stays 1; songs without patterns load as before.
+
+**Tests** (`tests/RenderTest.cpp`, "Patterns"): blocks at bars 1 and 3 + a 2-bar pattern on another lane of the same track → the 5 note-ons at the exact beats at **120 and 90 BPM**; a note past a 1-bar end cut at **2.000 s**; a note starting at the end dropped; `store` of an edited part keeps the 2 notes inside (beats **1** and **6**) and drops the one past the end; `fromSong` of a 3-bar song compiles back to the same clips (1e-9); song file round trip (names, lengths, lanes, parts, track events = the compiled playlist even when the clip differs); bad pattern index, lane 8, bar −1 and length 0 refused, length 1 accepted; a song without patterns loads with none; PAT playback with a 1 s `loopLen` plays the note **3 times in 3 s** (control without loop: **1**). **Negative controls** (same build, broken on purpose, then restored and diffed): no cut at the end → 3.000 s, fails; `store` without the cut → 3 notes, fails; file writes the raw clips → round trip fails; lane not checked → refusal fails. `ALL TESTS PASSED`.
+
+**Real time:** 2-minute stress on the real device: 12 205 blocks, worst block **1.006 ms** of 10, 0 over budget, 0 bad samples, peak 1.000, memory growth −0.11 MB, MIDI dropped 0.
+
+
+**Not verified:**
+- The GUI by hand: the Playlist tab, dragging blocks, the menus, switching tabs while playing. The user tries it.
+- Recording (Rec, loop Rec) into a pattern on a real keyboard.
+
+**Limits:**
+- In PAT, a track's audio clips (voice, WAV) also loop inside the first bars.
+- Undo is cleared when switching between a pattern and the song; the playlist itself has no Undo.
+- Blocks can't be stretched or repeat themselves (use Duplicate); no note preview inside a block; no audio blocks, automation or mixer inserts.
+- A sustain pedal held at a pattern's end stays down into what follows (`shortcut:` comment in `Patterns::place`).
+
+**Next:** the user tries the GUI; block stretching and playlist Undo if they're missed.
+
+## C35 — Piano roll selection, velocity, grid (05/12/2026)
+
+**Asked for:** "things are still missing" The missing things taken to be the piano-roll facilities offered with C34 and not built then (the original request named the piano roll).
+
+**What changed (GUI only; the audio thread and the song format are untouched):**
+- Selection: Ctrl+click a note, Ctrl+drag a box, Shift+click adds. Dragging one selected note moves them all (none before 0 or off the keyboard); dragging its right edge stretches them all. Right-click on a selected note deletes the selection. Ctrl+A, Del.
+- Ctrl+C / Ctrl+V: pastes at the bar under the mouse, each note where it was in its bar (works across tracks and patterns: the clipboard lives in the piano roll). Ctrl+D: a copy moved by the whole bars the selection touches (`Notes::barsSpan`). A pasted note equal to one already there (same key, same start) is skipped: two of them would play as one.
+- Velocity strip at the bottom of the piano roll: drag over it to set the velocity of the notes starting under the mouse (only the selected ones if any are).
+- Grid choice next to Quantize: 1/4, 1/8, 1/16, 1/32, 1/8 and 1/16 triplets. Notes snap to it, the grid lines follow it (bars and beats brighter), Quantize uses it.
+- Every edit goes through `setClip`, which reads the notes back from the clip (new order; in a pattern, times through beats): the selection is found again by key and start (`Notes::find`).
+
+**Tests** (`tests/RenderTest.cpp`, "Notes"): Ctrl+D moves notes inside one 2 s bar by **2 s**, a note across a bar line by **4 s**, a note filling a bar by **2 s**; a selection is found again after a write/read, a reversed order and a 1e-9 s shift, with the same key twice (want `011`). **Negative controls:** span = plain length → 1.4 / 1.0 s, fails; `find` ignoring the start → `110`, fails. The first version of the test used different keys for every note and did not catch the second break; fixed. `ALL TESTS PASSED`. No stress run: nothing on the audio path changed.
+
+
+**Not verified:**
+- The new piano-roll gestures by hand; the user tries them.
+- The beat by ear; the user listens.
+
+**Limits:**
+- Clicking a selected note without dragging keeps the others selected.
+- The velocity strip changes notes starting within 4 px of the mouse: zoom in to reach one of a chord.
+- No swing control in the app: the swing has to be in the notes.
+
+**Next:** the user tries the gestures and the beat; a swing amount for Steps and Quantize if it is missed.
+
+## C36 — Play from any point, back and forward (06/12/2026)
+
+**Asked for:** while listening to a song, go forward or back and start from a chosen point, both playing and stopped. Until now Play always started at bar 1.
+
+**What changed (GUI only; `Song::render` and the song format are untouched):**
+- `cue` (`Main.cpp`): where Play starts, shown as an orange marker. `seek()` moves it; while playing it restarts from there through `startPlayback()`, with the existing stop / `startPos` / run. Refused while recording (Rec still starts at bar 1).
+- Click on the ruler of **Tracks** (nearest bar, or nearest beat once zoomed in enough to show the beats) or **Playlist** (nearest bar). The ruler is 20 px high instead of 14; a double-click on it no longer resets the zoom.
+- **<<** / **>>** and Left / Right: one bar (hold to repeat). Home, or Stop when already stopped: start of the song.
+- Play starts **5 ms before** the marker: a MIDI file's tempo is in whole microseconds per beat, so its downbeats can fall a few samples before the app's bar line and would be skipped.
+- Opening a song or MIDI file, and switching between a pattern and the song, puts the marker back at the start.
+- `Song::stepBar` and `Song::startPoint` (no GUI): where << / >> land, and a point past the end becomes the last bar.
+
+**Tests** (`tests/RenderTest.cpp`, "Seek"): at 120 BPM, >> from 0 / 3.9 / 3.995 / 4.0 s → 2 / 4 / 6 / 6; << from 5.0 / 4.3 / 4.0 / 0.1 s → 4 / 2 / 2 / 0; start points inside, before 0, past the end, at the end, empty song. **Negative control** (scratch copy): without the 0.01 and 0.25 bar margins and the end limit, all 3 checks fail. `ALL TESTS PASSED`. No stress run: nothing on the audio path changed.
+
+**GUI:** a throwaway harness (not in the repo) drove the real `MainComponent` on a 6-track song with the real audio device at master 0: ruler clicks, arrows, Home, Space, the buttons' handlers, Playlist, Notes, refusal while recording; 19 checks passed, snapshots looked at.
+
+**Not verified:** real mouse clicks and holding the buttons down; how a jump sounds. The user tries it.
+
+**Limits:**
+- A note that began before the starting point is not heard (same rule as resuming after an edit, C24), nor are pedal and controller changes before it.
+- The Notes view has no ruler: use << / >> or the arrows there.
+
+## C39 — Split: a song into its elements (13/12/2026)
+
+**Asked for:** a section that takes an audio file and separates what the song is made of: bass, guitars, which cymbals, and so on.
+
+**How it works:** two models in a row. BS-Roformer SW gives bass, drums, other, voice, guitar, piano; MDX23C DrumSep turns the drums into kick, snare, toms, hi-hat, ride, crash. They need Python and torch, so they run as a separate program: nothing of it touches the audio thread.
+
+**What changed:**
+- `tools/separa.py` (inside the exe, `juce_add_binary_data`): does the split, writes `Audio/<element>.wav`, `<song>.lmsong`, `elements.json` (last, so a folder without it is unfinished). An element counts as found above -30 dB from the song's level. `python tools/separa.py` = self-check.
+- `src/Separate.h`: installs the program in `<library>/separator` with `uv`, at pinned versions, runs it, reads its progress, cancels it.
+- `src/Main.cpp`: tab **Split**. The palette, written three times, is now `trackColour`.
+- `src/Song.h`: 8 -> 16 tracks (an 11-element song did not fit) and a track name. `src/SongFile.h`: the optional `"name"`; a song with more than 8 tracks is refused by older versions of the app.
+
+**Tests:**
+- `RenderTest`: all pass. Negative control (cancel, error check, name rule and track limit broken on purpose): 5 failures, then all pass again. The fifth, the block-time check `worstMs < 2.0`, was not one of the four broken: it did not come back.
+- A 40 s band made here, with the real tracks to compare with (SDR, dB): kick 19.3, piano 14.9, snare 11.8, bass 11.7, guitar 9.7, hi-hat 8.7, toms 5.2, crash 4.6, ride 4.2. Voice and other, not there, came out at -80 dB.
+- The elements opened in the app add up to the song within -29.3 dB (one constant delay of 46 us, from the 44.1 -> 48 kHz conversion all dropped files go through).
+- `RenderTest --split` with nothing installed: 106 s, uv's cache and the models already there. Again: 18 s. Songs of 40 s to 3 min: 32-42 s.
+- No network (proxy to a closed port): works. Graphics memory limited to 6%: falls back to the processor, 35 s for 12 s of music. Silent, fake, missing and 11-minute files: refused with a reason. Cancel: in the app no folder is left; ending the process takes its children with it.
+- The real `MainComponent`, driven by a temporary program that calls the buttons' functions: drop, progress, cancel, error, rows, + Song, open, save and reopen with the names, closing while it works.
+- 8 -> 16 tracks: 42 -> 43 MB, same processor time (song export).
+
+**Not verified:** real mouse clicks and the first-time question; a download from zero through the app; a PC without an NVIDIA card; how the elements sound.
+
+**Limits:**
+- Violins, accordions, synths and winds are all in Other; two guitars are not told apart. in one of our songs an open hi-hat comes out as a ride (-22 dB).
+- The threshold was set on six of our own songs and the test band: quietest real element -24 dB, false ones -35 dB and below, that ride apart.
+- The models' licences are not stated: never put them in a release.
+- 10 minutes at most.

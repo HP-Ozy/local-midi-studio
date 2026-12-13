@@ -41,14 +41,15 @@ inline Pattern read (const juce::MidiMessageSequence& clip, const std::array<int
     return p;
 }
 
-inline bool same (const juce::MidiMessageSequence& a, const juce::MidiMessageSequence& b)
+// tolerance: seconds two times may differ by (a pattern keeps beats, so its clip comes back with rounding)
+inline bool same (const juce::MidiMessageSequence& a, const juce::MidiMessageSequence& b, double tolerance = 0.0)
 {
     if (a.getNumEvents() != b.getNumEvents()) return false;
     for (int i = 0; i < a.getNumEvents(); ++i)
     {
         const auto& x = a.getEventPointer (i)->message;
         const auto& y = b.getEventPointer (i)->message;
-        if (x.getTimeStamp() != y.getTimeStamp() || x.getRawDataSize() != y.getRawDataSize()
+        if (std::abs (x.getTimeStamp() - y.getTimeStamp()) > tolerance || x.getRawDataSize() != y.getRawDataSize()
             || std::memcmp (x.getRawData(), y.getRawData(), (size_t) x.getRawDataSize()) != 0) return false;
     }
     return true;

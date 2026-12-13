@@ -1,5 +1,6 @@
 // Offline render test: drives the real engine with MIDI, no hardware or audio device needed.
-// Also: `RenderTest <folder>` writes reference WAVs, `RenderTest --stress <minutes>` runs the real-time stress test.
+// Also: `RenderTest <folder>` writes reference WAVs, `RenderTest --stress <minutes>` runs the real-time stress test,
+// `RenderTest --song <file.lmsong> <out.wav>` exports a song.
 #ifdef _WIN32
  #define NOMINMAX
  #include <windows.h>
@@ -13,8 +14,10 @@
 #include "MidiMap.h"
 #include "Sfz.h"
 #include "Library.h"
+#include "Separate.h"
 #include "Song.h"
 #include "SongFile.h"
+#include "Patterns.h"
 #include "Steps.h"
 #include "Notes.h"
 #include <thread>
@@ -308,11 +311,58 @@ static int runStress (int minutes)
     return ok ? 0 : 1;
 }
 
+// `RenderTest --song <file.lmsong> <out.wav>`: the app's Export WAV without the app.
+static int runSong (const juce::File& f, const juce::File& wav)
+{
+    auto fail = [] (const juce::String& why) { std::printf ("SONG FAILED: %s\n", why.toRawUTF8()); return 1; };
+    SongFile::Loaded l;
+    if (const auto err = SongFile::parse (f.loadFileAsString(), l); err.isNotEmpty()) return fail (err);
+    auto song = std::make_unique<Song>();
+    song->count = (int) l.tracks.size();
+    song->master = l.master;
+    for (size_t i = 0; i < l.tracks.size(); ++i)
+    {
+        auto& src = *l.tracks[i];
+        auto& t = *song->tracks[i];
+        if (src.audio.isNotEmpty()) return fail ("tracks with a voice or audio files are exported only by the app");
+        t.engine.params.copyFrom (src.params);
+        t.clip = src.clip;
+        t.mute = src.mute;
+        t.solo = src.solo;
+        if (src.instrument.isEmpty()) continue;
+        if (! juce::File::isAbsolutePath (src.instrument)) return fail ("instrument path is not absolute: " + src.instrument);
+        juce::String err;
+        auto inst = Sfz::load (juce::File (src.instrument), err);
+        if (inst == nullptr) return fail (src.instrument + ": " + err); // the app would fall back to the synth: here that would be the wrong sound
+        t.engine.setInstrument (inst);
+    }
+    const auto audio = song->mixdown (48000.0);
+    if (audio.getNumSamples() == 0) return fail ("nothing to play");
+    return writeWav (audio, 48000.0, wav) ? 0 : fail ("can't write " + wav.getFullPathName());
+}
+
+// Splits a song exactly as the Split tab does (it installs what is missing too): RenderTest --split <song> <new folder>
+static int runSplit (const juce::File& song, const juce::File& out)
+{
+    Separate::Job job;
+    juce::String shown;
+    const auto err = Separate::split (job, song, out, [&] (double part, const juce::String& what)
+    {
+        if (what != shown) std::printf ("%3.0f%% %s\n", part * 100, what.toRawUTF8());
+        shown = what;
+    });
+    if (err.isNotEmpty()) { std::printf ("SPLIT FAILED: %s\n", err.toRawUTF8()); return 1; }
+    for (auto& e : Separate::read (out)) std::printf ("%-7s %s %4.0f dB\n", e.name.toRawUTF8(), e.found ? "found " : "absent", e.db);
+    return 0;
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
     if (argc > 2 && juce::String (argv[1]) == "--stress") return runStress (juce::String (argv[2]).getIntValue());
     if (argc > 2 && juce::String (argv[1]) == "--probe") return runProbe (juce::File (juce::String (argv[2])));
+    if (argc > 3 && juce::String (argv[1]) == "--song") return runSong (juce::File (juce::String (argv[2])), juce::File (juce::String (argv[3])));
+    if (argc > 3 && juce::String (argv[1]) == "--split") return runSplit (juce::File (juce::String (argv[2])), juce::File (juce::String (argv[3])));
     if (argc > 1) { writeReferences (juce::File (juce::String (argv[1]))); return 0; }
 
     const auto tw = juce::Time::getMillisecondCounterHiRes();
@@ -1037,10 +1087,43 @@ int main (int argc, char** argv)
         clicks += knobClick ("Pan",        [] (SynthEngine&) {}, [] (SynthEngine& e) { e.params.pan = 1.0f; }) > 1.05f; // left (measured) fades out
         clicks += knobClick ("Osc 2 mix",  [] (SynthEngine& e) { e.params.osc2Wave = 0; e.params.osc2Tune = -12.0f; }, [] (SynthEngine& e) { e.params.osc2Mix = 1.0f; }) > 1.05f; // to a sine an octave down
         clicks += knobClick ("Pan back",   [] (SynthEngine& e) { e.params.pan = 1.0f; }, [] (SynthEngine& e) { e.params.pan = 0.0f; }) > 1.05f; // left fades in
+        clicks += knobClick ("Drive",      [] (SynthEngine&) {}, [] (SynthEngine& e) { e.params.drive = 12.0f; }) > 1.05f; // 0.13 -> 0.50: below the clip knee, a pure level jump
         CHECK (clicks == 0);
         // Negative control: switching sine -> square mid-note is a real discontinuity; the metric must flag it
         const float control = knobClick ("(control)", [] (SynthEngine&) {}, [] (SynthEngine& e) { e.params.wave = 2; });
         CHECK (control > 1.5f);
+    }
+
+    // Drive pushes the track into its safety clip. Held sine A4 at sustain: at 0 dB a clean sine (crest sqrt 2),
+    // at +36 dB a near-square (crest ~1), much louder, never above 1.
+    {
+        auto held = [] (float driveDb)
+        {
+            auto e = fresh (0);
+            e->params.gain = 1.0f;
+            e->params.drive = driveDb;
+            e->prepare (sr);
+            juce::AudioBuffer<float> b (2, block);
+            juce::MidiBuffer ev;
+            ev.addEvent (M::noteOn (1, 69, 1.0f), 0);
+            double sum = 0;
+            float peak = 0;
+            int n = 0;
+            for (int i = 0; i < (int) (0.6 * sr / block); ++i)
+            {
+                e->render (b, 0, block, ev);
+                ev.clear();
+                if (i < (int) (0.4 * sr / block)) continue; // past attack and decay
+                for (int s = 0; s < block; ++s) { const float x = b.getSample (0, s); sum += x * x; peak = std::max (peak, std::abs (x)); ++n; }
+            }
+            return std::pair { peak, (float) std::sqrt (sum / n) };
+        };
+        const auto [p0, r0] = held (0.0f);
+        const auto [p36, r36] = held (36.0f);
+        std::printf ("Drive: 0 dB peak %.3f crest %.3f | +36 dB peak %.3f crest %.3f, %+.1f dB louder\n",
+                     p0, p0 / r0, p36, p36 / r36, juce::Decibels::gainToDecibels (r36 / r0));
+        CHECK (p0 < 0.8f && std::abs (p0 / r0 - std::sqrt (2.0f)) < 0.01f);
+        CHECK (p36 <= 1.0f && p36 / r36 < 1.1f && r36 / r0 > 3.0f);
     }
 
     // Voice stealing must not click: 1-voice engine, held sine, a second note steals the voice.
@@ -1508,6 +1591,39 @@ note_offset=2
         root.deleteRecursively();
     }
 
+    // ---- Split: the program it runs (progress, errors, cancel) and what it reads back; no models needed ----
+    {
+        Separate::Job job;
+        double part = 0; juce::String what;
+        auto note = [&] (double p, const juce::String& w) { part = p; what = w; };
+        const auto ok = Separate::run (job, { "cmd", "/c", "echo @ 0.25 half way&echo a warning" }, note);
+        CHECK (ok.isEmpty() && part == 0.25 && what == "half way");
+        CHECK (Separate::run (job, { "cmd", "/c", "echo something&echo the reason&exit 3" }, note) == "the reason"); // the last line, only if it failed
+        CHECK (Separate::run (job, { "no-such-program-here" }, note).startsWith ("cannot start"));
+        std::thread user ([&] { juce::Thread::sleep (300); job.cancel(); });
+        const auto t0 = juce::Time::getMillisecondCounter();
+        const auto stopped = Separate::run (job, { "ping", "-n", "20", "127.0.0.1" }, note); // 19 s if nobody stops it
+        const auto ms = (int) (juce::Time::getMillisecondCounter() - t0);
+        user.join();
+        std::printf ("Split: cancelled after %d ms\n", ms);
+        CHECK (stopped == "cancelled" && ms < 5000 && Separate::run (job, { "cmd", "/c", "echo" }, note) == "cancelled"); // and nothing starts after
+
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("lms-split-test");
+        dir.deleteRecursively();
+        dir.createDirectory();
+        CHECK (Separate::read (dir).empty()); // not finished
+        dir.getChildFile ("elements.json").replaceWithText (R"({"elements":[{"name":"Crash","file":"crash.wav","found":true,"db":-20.5,"peaks":[0,1,7]},{"name":"Ride","file":"ride.wav","found":false,"db":-80,"peaks":[]}]})");
+        const auto all = Separate::read (dir);
+        CHECK (all.size() == 2 && all[0].found && all[0].name == "Crash" && all[0].file == dir.getChildFile ("Audio/crash.wav") && all[0].db == -20.5f
+               && all[0].peaks == std::vector<float> ({ 0.0f, 1.0f, 1.0f }) && ! all[1].found);
+        dir.deleteRecursively();
+
+        SongFile::Loaded l; // the song separa.py writes: names and whole files, nothing else
+        CHECK (SongFile::parse (R"({"format":"LocalMIDIStudio.song","version":1,"metronome":false,"tracks":[{"name":"Bass","audio":"bass.wav"},{"name":"Kick","audio":"kick.wav"}]})", l).isEmpty()
+               && l.tracks.size() == 2 && l.tracks[1]->name == "Kick" && l.tracks[1]->audio == "kick.wav" && l.tracks[1]->regions.size() == 1 && l.tracks[1]->regions[0][2] == -1.0);
+        CHECK (Song::maxTracks >= 11); // room for every element
+    }
+
     // ---- Song: tracks, mute/solo, live input routing, count-in + metronome, timing of recorded notes, stop, mixdown ----
     {
         auto song = std::make_unique<Song>();
@@ -1559,6 +1675,18 @@ note_offset=2
         t0.clip = keep;
         std::printf ("Song resume at 0.8 s: start %.4f (want silence), track 1 at +0.2 s %.3f\n", win (resumed, 0.0, 0.15), win (resumed, 0.22, 0.28));
         CHECK (win (resumed, 0.0, 0.15) < 1e-4f && win (resumed, 0.22, 0.28) > 0.01f);
+
+        { // << / >> and where Play starts: 120 BPM, bars of 2 s
+            song->bpm = 120.0;
+            const double fwd[] { song->stepBar (0.0, 1), song->stepBar (3.9, 1), song->stepBar (3.995, 1), song->stepBar (4.0, 1) };
+            const double back[] { song->stepBar (5.0, -1), song->stepBar (4.3, -1), song->stepBar (4.0, -1), song->stepBar (0.1, -1) };
+            const double from[] { song->startPoint (3.3, 7.0), song->startPoint (-1.0, 7.0), song->startPoint (9.0, 7.0), song->startPoint (8.0, 8.0), song->startPoint (5.0, 0.0) };
+            std::printf ("Seek: >> %.1f %.1f %.1f %.1f (want 2 4 6 6), << %.1f %.1f %.1f %.1f (want 4 2 2 0), start %.1f %.1f %.1f %.1f %.1f (want 3.3 0 6 6 0)\n",
+                         fwd[0], fwd[1], fwd[2], fwd[3], back[0], back[1], back[2], back[3], from[0], from[1], from[2], from[3], from[4]);
+            CHECK (fwd[0] == 2.0 && fwd[1] == 4.0 && fwd[2] == 6.0 && fwd[3] == 6.0); // 3.995: Play starts 5 ms early, that is already bar 3
+            CHECK (back[0] == 4.0 && back[1] == 2.0 && back[2] == 2.0 && back[3] == 0.0);
+            CHECK (from[0] == 3.3 && from[1] == 0.0 && from[2] == 6.0 && from[3] == 6.0 && from[4] == 0.0);
+        }
 
         t0.engine.params.gain = 0.0f; // live notes go to the selected track only
         play (0.1);                   // let the 20 ms Volume smoothing reach 0 first
@@ -1663,6 +1791,10 @@ note_offset=2
             }
             return true;
         };
+        a->tracks[1]->name = "Kick";
+        SongFile::Loaded named, unnamed; // the names are saved with the song, not with the default setup
+        CHECK (SongFile::parse (SongFile::toJson (*a, inst), named).isEmpty() && named.tracks[1]->name == "Kick" && named.tracks[0]->name.isEmpty()
+               && SongFile::parse (SongFile::toJson (*a, inst, false), unnamed).isEmpty() && unnamed.tracks[1]->name.isEmpty());
         CHECK (err.isEmpty() && b.tracks.size() == 3 && b.bpm == 97.0 && ! b.metronome && b.selected == 2 && b.master == 0.25f);
         if (b.tracks.size() == 3)
         {
@@ -1681,7 +1813,7 @@ note_offset=2
         const juce::String bad[] {
             R"({"format":"Other","version":1,"tracks":[{}]})",
             R"({"format":"LocalMIDIStudio.song","version":2,"tracks":[{}]})",
-            R"({"format":"LocalMIDIStudio.song","version":1,"tracks":[{},{},{},{},{},{},{},{},{}]})",
+            R"({"format":"LocalMIDIStudio.song","version":1,"tracks":[)" + juce::String::repeatedString ("{},", Song::maxTracks) + "{}]}", // one too many
             R"({"format":"LocalMIDIStudio.song","version":1,"tracks":[{"events":[[0.5,240,1,2]]}]})",   // sysex status
             R"({"format":"LocalMIDIStudio.song","version":1,"tracks":[{"events":[[-1,144,60,100]]}]})", // negative time
             R"({"format":"LocalMIDIStudio.song","version":1,"tracks":[{"events":[[0.5,144,60]]}]})",    // note-on missing a byte
@@ -1755,6 +1887,118 @@ note_offset=2
                              && std::abs (notes[1].start - 0.5) < 1e-9 && std::abs (notes[1].end - 0.75) < 1e-9; // 0.49..0.74 -> 0.5..0.75
         std::printf ("Notes: round trip %d, repeated key second note %.3f (want sound), quantize %d\n", kept, second, snapped);
         CHECK (kept && second > 0.01f && snapped);
+
+        // Piano-roll selection: Ctrl+D moves a copy by the bars the notes touch; an edit read back finds the selection again
+        const std::vector<Notes::Note> inBar { { 0.5, 1.0, 60, 100, 1 }, { 1.0, 1.9, 62, 100, 1 } }, across { { 1.5, 2.5, 60, 100, 1 } }, toEnd { { 0.0, 2.0, 60, 100, 1 } };
+        const double s1 = Notes::barsSpan (inBar, 2.0), s2 = Notes::barsSpan (across, 2.0), s3 = Notes::barsSpan (toEnd, 2.0);
+        std::vector<Notes::Note> rolled { { 0.0, 0.5, 60, 100, 1 }, { 0.5, 1.0, 64, 90, 1 }, { 1.0, 1.5, 60, 80, 1 } }; // the same key twice
+        auto reread = Notes::read (Notes::write (rolled, {}));
+        std::reverse (reread.begin(), reread.end());              // another order
+        reread[0].start += 1e-9;                                // a pattern's trip through beats
+        const auto found = Notes::find (reread, { rolled[1], rolled[0] }); // 64 and the first 60: reread[1] and reread[2]
+        std::printf ("Notes: Ctrl+D moves %.1f / %.1f / %.1f s (want 2 / 4 / 2), selection found again %d%d%d (want 011)\n", s1, s2, s3, found[0], found[1], found[2]);
+        CHECK (s1 == 2.0 && s2 == 4.0 && s3 == 2.0 && (found == std::vector<char> { 0, 1, 1 }));
+    }
+
+    // ---- Patterns: playlist compiled into clips, notes cut at a pattern's end, PAT edits stored back, song files, PAT loop ----
+    {
+        auto note = [] (juce::MidiMessageSequence& s, double on, double off, int n)
+        { s.addEvent (M::noteOn (1, n, 0.8f).withTimeStamp (on)); s.addEvent (M::noteOff (1, n).withTimeStamp (off)); s.updateMatchedPairs(); };
+        auto onsets = [] (const juce::MidiMessageSequence& s) { std::vector<double> v; for (auto* e : s) if (e->message.isNoteOn()) v.push_back (e->message.getTimeStamp()); return v; };
+        auto offOf = [] (const juce::MidiMessageSequence& s, int n) { for (auto* e : s) if (e->message.isNoteOff() && e->message.getNoteNumber() == n) return e->message.getTimeStamp(); return -1.0; };
+        Patterns::Set set;
+        Patterns::Pattern a, b;
+        a.name = "A"; a.bars = 1;
+        note (a.parts[0], 0.0, 1.0, 60); // beats
+        note (a.parts[0], 2.0, 6.0, 64); // lasts past the 1-bar end (4 beats): cut there
+        note (a.parts[0], 4.0, 5.0, 67); // starts at the end: not in the pattern
+        b.name = "B"; b.bars = 2;
+        note (b.parts[0], 1.0, 2.0, 72);
+        set.patterns = { a, b };
+        set.playlist = { { 0, 0, 0 }, { 0, 0, 2 }, { 1, 1, 2 } }; // A at bars 1 and 3, B at bar 3 on another lane, same track
+        bool ok = true;
+        for (double bpm : { 120.0, 90.0 }) // beats follow the tempo
+        {
+            const double beat = 60.0 / bpm;
+            const auto on = onsets (Patterns::compile (set, 0, beat));
+            const std::vector<double> want { 0, 2 * beat, 8 * beat, 9 * beat, 10 * beat };
+            ok &= on.size() == want.size();
+            for (size_t i = 0; ok && i < want.size(); ++i) ok &= std::abs (on[i] - want[i]) < 1e-9;
+        }
+        const auto c120 = Patterns::compile (set, 0, 0.5);
+        const double cut = offOf (c120, 64);
+        std::printf ("Patterns: %d notes placed at both tempos, a note past the pattern end cut at %.3f s (end 2.000)\n", (int) onsets (c120).size(), cut);
+        CHECK (ok && std::abs (cut - 2.0) < 1e-9);
+        CHECK (Patterns::compile (set, 1, 0.5).getNumEvents() == 0 && std::abs (Patterns::length (set, 0.5) - 8.0) < 1e-9);
+
+        // PAT: the current pattern from 0; an edit goes back into it, what doesn't fit is dropped
+        set.current = 1;
+        auto part = Patterns::part (set, 0, 0.5);
+        note (part, 3.0, 3.5, 74); // beat 6: inside B (8 beats)
+        note (part, 4.5, 5.0, 76); // beat 9: past B's end
+        Patterns::store (set, 0, part, 0.5);
+        const auto back = onsets (set.patterns[1].parts[0]);
+        std::printf ("Patterns: stored back %d notes at beats %.3f %.3f (want 2 at 1 and 6)\n", (int) back.size(), back.empty() ? -1.0 : back[0], back.size() < 2 ? -1.0 : back[1]);
+        CHECK (back.size() == 2 && std::abs (back[0] - 1.0) < 1e-9 && std::abs (back[1] - 6.0) < 1e-9);
+
+        // An existing song becomes one pattern holding every note
+        auto song = std::make_unique<Song>();
+        song->count = 2; song->bpm = 120.0;
+        note (song->tracks[0]->clip, 0.1, 0.3, 60);
+        note (song->tracks[1]->clip, 4.9, 5.2, 36); // ends in bar 3 (2 s bars)
+        Patterns::Pattern whole;
+        Patterns::Set ws;
+        CHECK (Patterns::fromSong (*song, whole) && whole.bars == 3);
+        ws.patterns = { whole };
+        ws.playlist = { { 0, 0, 0 } };
+        CHECK (Steps::same (Patterns::compile (ws, 0, 0.5), song->tracks[0]->clip, 1e-9) && Steps::same (Patterns::compile (ws, 1, 0.5), song->tracks[1]->clip, 1e-9));
+
+        // Song file: patterns and playlist round trip, tracks' events = the compiled playlist, bad blocks refused
+        song->tracks[0]->clip.clear(); // whatever the clips hold now, the file gets the compiled song
+        std::array<juce::File, Song::maxTracks> none;
+        const auto json = SongFile::toJson (*song, none, true, {}, &set);
+        SongFile::Loaded l, old;
+        CHECK (SongFile::parse (json, l).isEmpty() && l.patterns.patterns.size() == 2 && l.patterns.playlist.size() == 3
+               && l.patterns.patterns[1].name == "B" && l.patterns.patterns[1].bars == 2 && l.patterns.playlist[2].lane == 1
+               && Steps::same (l.tracks[0]->clip, Patterns::compile (set, 0, 0.5), 1e-9)
+               && Steps::same (l.patterns.patterns[0].parts[0], set.patterns[0].parts[0], 1e-9));
+        CHECK (SongFile::parse (SongFile::toJson (*song, none), old).isEmpty() && old.patterns.empty()); // songs without patterns stay so
+        auto refused = [&] (int block, juce::Array<juce::var> bad, int bars)
+        {
+            auto v = juce::JSON::parse (json);
+            if (block >= 0) v["playlist"].getArray()->set (block, bad);
+            if (bars >= 0) v["patterns"].getArray()->getReference (0).getDynamicObject()->setProperty ("bars", bars);
+            SongFile::Loaded x;
+            return SongFile::parse (juce::JSON::toString (v), x).isNotEmpty();
+        };
+        CHECK (refused (0, { 5, 0, 0 }, -1) && refused (0, { 0, 8, 0 }, -1) && refused (0, { 0, 0, -1 }, -1) && refused (-1, {}, 0) && ! refused (-1, {}, 1));
+
+        // PAT playback: the transport loops over the pattern (Song::loopLen, nothing recording)
+        auto ps = std::make_unique<Song>();
+        ps->count = 1; ps->prepare (sr, block); ps->metronome = false;
+        ps->tracks[0]->engine.params.wave = 0;
+        ps->tracks[0]->engine.params.release = 0.02f;
+        note (ps->tracks[0]->clip, 0.0, 0.1, 69);
+        auto hits = [&] (juce::int64 loop) // notes heard in 3 s
+        {
+            ps->loopLen = loop; ps->recordTrack = -1; ps->startPos = 0; ps->run = true;
+            juce::AudioBuffer<float> buf (2, block);
+            int n = 0;
+            bool was = false;
+            for (int done = 0; done < 3.0 * sr; done += block)
+            {
+                ps->render (buf, 0, block, {}, 200.0 + done / sr);
+                const bool loud = buf.getMagnitude (0, 0, block) > 0.01f;
+                n += loud && ! was;
+                was = loud;
+            }
+            ps->run = false;
+            for (int k = 0; k < 20; ++k) ps->render (buf, 0, block, {}, 300.0); // stopped, tails gone
+            return n;
+        };
+        const int looped = hits (std::llround (1.0 * sr)), once = hits (0);
+        std::printf ("Patterns: a 1 s loop over 3 s plays the note %d times (no loop: %d)\n", looped, once);
+        CHECK (looped == 3 && once == 1);
     }
 
     // ---- Voice tracks: playback on the song timeline, mic capture, export, song file ----
