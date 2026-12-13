@@ -46,6 +46,25 @@ inline void quantize (std::vector<Note>& notes, double grid)
     }
 }
 
+// Piano-roll selection. Ctrl+D moves a copy by the whole bars the notes touch, so it lands right after them, in step.
+inline double barsSpan (const std::vector<Note>& block, double bar)
+{
+    if (block.empty()) return 0.0;
+    double lo = block[0].start, hi = block[0].end;
+    for (auto& n : block) { lo = juce::jmin (lo, n.start); hi = juce::jmax (hi, n.end); }
+    return (std::ceil (hi / bar - 1e-9) - std::floor (lo / bar + 1e-9)) * bar;
+}
+
+// The notes read back after an edit (new order; times through beats in a pattern) that are in `wanted`: same key, same start.
+inline std::vector<char> find (const std::vector<Note>& notes, const std::vector<Note>& wanted, double tolerance = 1e-6)
+{
+    std::vector<char> hit (notes.size(), 0);
+    for (auto& w : wanted)
+        for (size_t i = 0; i < notes.size(); ++i)
+            if (! hit[i] && notes[i].note == w.note && std::abs (notes[i].start - w.start) < tolerance) { hit[i] = 1; break; }
+    return hit;
+}
+
 // Loop recording: notes played over several passes of a loop `len` seconds long, folded into one pass
 // (a note still sounding at the loop end is cut there).
 inline void fold (std::vector<Note>& notes, double len)

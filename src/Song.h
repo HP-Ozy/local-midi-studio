@@ -35,11 +35,12 @@ private:
 // runs a master safety clip. GUI-independent so it can be tested offline.
 struct Song
 {
-    static constexpr int maxTracks = 8; // shortcut: fixed and built up front (no allocation when adding); raise if needed
+    static constexpr int maxTracks = 16; // shortcut: fixed and built up front (no allocation when adding); raise if needed
 
     struct Track
     {
         SynthEngine engine;
+        juce::String name;                           // GUI only; empty: named after its instrument
         juce::MidiMessageSequence clip;              // GUI changes it only while the transport is stopped
         std::atomic<bool> mute { false }, solo { false };
         int idx = 0;                                 // audio thread: next clip event
@@ -67,6 +68,20 @@ struct Song
 
     double beatSeconds() const { return 60.0 / juce::jlimit (30.0, 300.0, bpm.load()); }
     double barSeconds() const  { return 4.0 * beatSeconds(); }
+
+    // Where << (dir -1) and >> (dir 1) go from `at`: the next bar line, or this bar's start; the previous bar's if this
+    // one has only just begun, so pressing << again while playing keeps going back.
+    double stepBar (double at, int dir) const
+    {
+        const double b = at / barSeconds();
+        return barSeconds() * juce::jmax (0.0, dir > 0 ? std::floor (b + 0.01) + 1.0 : std::ceil (b - 0.25) - 1.0);
+    }
+
+    // `t` as a place to play from in a song `len` seconds long: past the end there is nothing to hear, so its last bar.
+    double startPoint (double t, double len) const
+    {
+        return juce::jmax (0.0, t < len ? t : barSeconds() * (std::ceil (len / barSeconds() - 0.01) - 1.0));
+    }
 
     // Audio thread. `live` = what is being played now (placed by MidiQueue), for the selected track; `padLive` = the
     // drum pads, for track padTrack whatever is selected. Timing: see songZeroWall.
@@ -214,6 +229,7 @@ struct Song
         t.engine.setInstrument (nullptr);
         t.clip.clear();
         t.audio.clear();
+        t.name.clear();
         t.mute = false; t.solo = false; t.idx = 0;
         if (selected >= count) selected = count - 1;
     }

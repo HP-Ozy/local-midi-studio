@@ -35,8 +35,9 @@ A synthesizer, drum machine and multitrack recorder in one small Windows app: no
 
 - 🎹 **Play sounds** with a USB-MIDI keyboard, the computer keyboard or the mouse: synths, pianos, strings, guitars and more.
 - 🥁 **Make beats** with 16 drum pads or a step grid.
-- 🎼 **Record songs** on up to 8 tracks, one instrument per track, and fix wrong notes afterwards.
+- 🎼 **Record songs** on up to 16 tracks, one instrument per track, and fix wrong notes afterwards.
 - 🎤 **Add your voice** from a microphone, or drop audio files (WAV, MP3, FLAC...) onto a track.
+- 🪓 **Split a song**: give it an audio file and get back its bass, guitar, piano, voice and each piece of the drums, cymbals included.
 - 💾 **Save and share**: open MIDI files, save your songs, export the mix as a WAV file.
 
 Everything runs on your computer. Nothing is sent anywhere.
@@ -67,8 +68,8 @@ The window has three areas, top to bottom:
 
 | Area | What's in it |
 |---|---|
-| **Top bar** | **Rec**, **Rec voice**, **Play**, **Stop**, tempo (BPM), metronome (**Click**), **Master** volume. On the right: **File** (new, open, save, MIDI files, WAV export) and **Audio settings**. |
-| **SONG** | Your tracks. **Tracks** shows them all side by side; **Notes** opens the selected track's notes to edit them. |
+| **Top bar** | **Rec**, **Rec voice**, **<<** (back one bar), **Play**, **Stop**, **>>** (forward one bar), tempo (BPM), metronome (**Click**), **Master** volume. On the right: **File** (new, open, save, MIDI files, WAV export) and **Audio settings**. |
+| **SONG** | Your tracks. **Tracks** shows them all side by side; **Playlist** places patterns (loops) to build the song; **Notes** opens the selected track's notes to edit them. |
 | **Sound / Drums** | How the selected track sounds. **Sound**: instrument, presets and 7 main knobs (**All controls** shows every knob). **Drums**: the drum kit and its pads. |
 
 At the bottom, **Keyboard** shows or hides the on-screen piano, and **Log** shows what the app is doing.
@@ -105,7 +106,7 @@ At the bottom, **Keyboard** shows or hides the on-screen piano, and **Log** show
 - **Instrument**: the built-in synth, or a sampled instrument from the library.
 - **Presets**: 9 built-in sounds. **Save preset** stores the current sound as `Documents\LocalMIDIStudio\Presets\<name>.json`, listed under *Yours*.
 - **The 7 main knobs**: *Volume* and *Pan* (the track's level and left/right position), *Cutoff* (brighter / darker), *Attack* (how fast the sound starts), *Release* (how long it rings after you let go), *Reverb mix* and *Delay mix* (space and echo).
-- **All controls** shows every knob, grouped: Oscillator (with *Tune* in semitones and *Fine* in cents), Osc 2 (a second waveform; *Mix* blends it in), Envelope, Shape, Filter, LFO, Effects, Output. *LFO to* picks the target (Pitch = vibrato, Filter = wah, Volume = tremolo, Width = pulse width); the **mod wheel** adds to *LFO depth*.
+- **All controls** shows every knob, grouped: Oscillator (with *Tune* in semitones and *Fine* in cents), Osc 2 (a second waveform; *Mix* blends it in), Envelope, Shape, Filter, LFO, Effects, Output (*Drive* pushes the track into saturation: 0 dB = clean, up to +36 dB = hard distortion, never louder than full scale). *LFO to* picks the target (Pitch = vibrato, Filter = wah, Volume = tremolo, Width = pulse width); the **mod wheel** adds to *LFO depth*.
 - **MIDI Learn**: right-click any knob → *MIDI Learn*, then turn a knob or fader on your keyboard (saved in `%APPDATA%\LocalMIDIStudio\midi-map.json`). The sustain pedal is never learned.
 - **Library...**: the installed `.sfz` instruments, plus free CC0 downloads (guitars, saxophones, cello, strings, tuba, double bass). *Choose library folder...* changes where they go.
 - **Load instrument...** opens an `.sfz` or a single audio file (WAV/FLAC/OGG/AIFF, played from C4).
@@ -125,18 +126,39 @@ At the bottom, **Keyboard** shows or hides the on-screen piano, and **Log** show
 <summary><h3 style="display: inline;">🎼 Songs and MIDI files [click to expand]</h3></summary>
 <hr/>
 
-- **Tracks**: up to 8. **M** / **S** = mute / solo. Right-click a track's name to clear it or delete it (tracks 3 and up).
+- **Tracks**: up to 16. **M** / **S** = mute / solo. Right-click a track's name to clear it or delete it (tracks 3 and up).
 - **Rec** records the selected track after a one-bar count-in while the others play; **Stop** keeps the take. **Space bar** = Play / Stop.
+- **Play from any point**, while playing or stopped: click the bar numbers above **Tracks** or **Playlist**. The orange marker shows where **Play** starts; zoom in (Ctrl+wheel) to pick a single beat. **<<** / **>>** or the **Left** / **Right** arrows move one bar (hold to keep going); **Home**, or **Stop** when already stopped, goes back to the start. A long note that began before that point is not heard: the next ones are.
 - **Loop**: tick it, pick the bars, press Rec. The bars repeat and every pass you play is added on top of the previous ones.
-- **Notes**: click to add a note, drag to move or stretch it, right-click to delete it. **Quantize** snaps the notes to 1/16. **Undo** / **Redo** go through the last 50 changes (takes too).
+- **Notes**: click to add a note, drag to move or stretch it, right-click to delete it. **Undo** / **Redo** go through the last 50 changes (takes too).
+  - **Select**: Ctrl+click notes or Ctrl+drag a box (Shift+click adds one); drag one selected note to move them all, or its right edge to stretch them all. **Ctrl+A** selects everything, **Del** deletes the selection.
+  - **Ctrl+C** copies, **Ctrl+V** pastes at the bar under the mouse (another track or pattern too), **Ctrl+D** puts a copy right after the selection.
+  - **Velocity**: drag over the strip at the bottom to set how hard each note hits (only the selected notes, if any are).
+  - **Grid** (next to Quantize): 1/4, 1/8, 1/16, 1/32 or triplets; notes snap to it and **Quantize** moves them to it.
 - **Mixing**: *Volume* and *Pan* belong to the selected track; **Master** (top bar) sets the level of the whole song, the export included. All are saved in the song.
 - **File** menu:
   - *New song*, *Open song...*, *Save song...*: `.lmsong` files in `Documents\LocalMIDIStudio\Songs` (tempo, every track's sound, notes and audio). Every take is also saved to `Songs\autosave.lmsong`.
+  - To start the app with a song already open: `"Local MIDI Studio.exe" "<path>\song.lmsong"` (a normal start opens no song).
   - *Open MIDI file...*: channel 10 goes to Drums, every other part to its own track, the file's tempo to BPM.
   - *Export song as WAV...*: the audible tracks as a 48 kHz / 24-bit WAV (metronome not included).
   - *Make the current sounds and tracks the default for New song*: a new song starts from them.
   - *Open the LocalMIDIStudio folder*: opens `Documents\LocalMIDIStudio` in Explorer.
 - **Genre examples**: `python tools/genres.py` writes 8-bar house, hip hop, rock, bossa nova and reggae loops to `Documents\LocalMIDIStudio\Genres`. Open one, give each track a sound, Play, then mute/solo the tracks to hear how each style is built.
+</details>
+
+<details>
+<summary><h3 style="display: inline;">🧩 Patterns and playlist [click to expand]</h3></summary>
+<hr/>
+
+A **pattern** is a loop of 1 to 16 bars that can hold notes on every track at once (drums + bass + lead). You make a few patterns and place them on the **Playlist** to build the song. Songs without patterns work as before.
+
+- **Pattern...** (next to the SONG tabs): *New pattern*, *Clone this pattern*, *Rename...*, *Delete this pattern*, *Length* (1, 2, 4, 8 or 16 bars). The list next to it picks the current pattern. The first *New pattern* in a song that already has notes turns them into *Pattern 1*, placed at bar 1, so nothing is lost.
+- **Notes**, **Steps** and **Rec** edit the current pattern, which loops while you play. Notes past its end are cut.
+- **Tracks** and **Playlist** show and play the whole song.
+- **Playlist**: 8 lanes, in bars. Click an empty place to put the current pattern there; drag a block to move it (whole bars, any lane); right-click a block for *Edit*, *Duplicate after it* (Ctrl+D) and *Delete* (Del); double-click to open it in Notes. Ctrl+wheel zooms, the wheel scrolls.
+- Patterns follow the tempo: change the BPM and the whole song follows.
+- Saved in the `.lmsong`. The tracks are saved already arranged too, so an older version of the app plays the same song.
+- Limits: the playlist has no Undo (a deleted block comes back with one click); blocks can't be stretched (use Duplicate); a track's audio clips also loop while you edit a pattern; Undo is cleared when you switch between a pattern and the song.
 </details>
 
 <details>
@@ -149,6 +171,21 @@ At the bottom, **Keyboard** shows or hides the on-screen piano, and **Log** show
 - **Zoom**: Ctrl+wheel over SONG zooms around the mouse, the wheel scrolls in time, double-click on empty space shows the whole song.
 - Voices and files use the track's Volume, Pan and effects, and are in the WAV export. *Save song* keeps them as WAVs in the `Audio` folder next to the song.
 - Audio edits are not in Undo (the original files stay on disk). Up to 32 clips and 30 minutes of audio per track.
+</details>
+
+<details>
+<summary><h3 style="display: inline;">🪓 Split a song into its elements [click to expand]</h3></summary>
+<hr/>
+
+**Split** (next to the SONG tabs): drop a song there, or *Choose a song...* (WAV, MP3, FLAC, Ogg, AIFF; up to 10 minutes). It tells apart **bass, guitar, piano, voice, other** and, in the drums, **kick, snare, toms, hi-hat, ride, crash**.
+
+- Each element found gets a row: how loud it is and when it plays. What is not in the song is listed at the bottom.
+- **Open as a new song**: every element on its own named track, to mute, solo, mix or play over. **+ Song** adds a single element to the song you have open.
+- **Show files**: the WAVs, in `Documents\LocalMIDIStudio\Separated\<song>\Audio`. Splitting the same song again makes a new folder.
+- **The first time** it asks, then downloads about 4 GB into the `separator` folder of your library: this needs [uv](https://docs.astral.sh/uv) (free) and some minutes. After that it works without internet, and your songs never leave the PC. To uninstall it, delete that folder.
+- **Time**: a 3-minute song takes about 40 s with an NVIDIA card (RTX class, about 1.6 GB of its memory). Without one, or when its memory is full, it uses the processor: much slower.
+- Limits: strings, accordions, synths, winds and everything else end up together in *Other*; two guitars stay together; an open hi-hat can be taken for a ride. It gives audio, not notes.
+- The two models (BS-Roformer SW, MDX23C DrumSep) are not part of this app and their authors state no licence: keep them for your own use. Splitting a song gives you no rights over it.
 </details>
 
 <details>
@@ -183,6 +220,10 @@ The app lands in `build/LocalMIDIStudio_artefacts/Release/`. `tests/RenderTest.c
 - `RenderTest <folder>` writes listening references (see `docs/measurements/p1-refs`)
 - `RenderTest --stress 30` runs a silent 30-minute real-time stress test on the default audio device
 - `RenderTest --probe <file.sfz|file.mid>` checks that a library loads and plays, or lists the parts of a MIDI file
+- `RenderTest --song <file.lmsong> <out.wav>` exports a song without opening the app (no voice or audio-file tracks)
+- `RenderTest --split <song> <new folder>` splits a song like the Split tab, the first-time download included
+
+On Windows build from PowerShell: from Git Bash `juceaide.exe` can stop with 0xc0000139, because it finds another DLL first.
 
 Engineering rules for changes to the audio engine are in [docs/ENGINEERING.md](docs/ENGINEERING.md).
 </details>
