@@ -15,6 +15,7 @@
 #include "Sfz.h"
 #include "Library.h"
 #include "Separate.h"
+#include "Preview.h"
 #include "Song.h"
 #include "SongFile.h"
 #include "Patterns.h"
@@ -1616,6 +1617,10 @@ note_offset=2
         const auto all = Separate::read (dir);
         CHECK (all.size() == 2 && all[0].found && all[0].name == "Crash" && all[0].file == dir.getChildFile ("Audio/crash.wav") && all[0].db == -20.5f
                && all[0].peaks == std::vector<float> ({ 0.0f, 1.0f, 1.0f }) && ! all[1].found);
+        for (auto* name : { "older", "newer", "unfinished" }) dir.getChildFile (name).createDirectory();
+        for (auto* name : { "older", "newer" }) dir.getChildFile (name).getChildFile ("elements.json").replaceWithText ("{}");
+        dir.getChildFile ("older/elements.json").setLastModificationTime (juce::Time::getCurrentTime() - juce::RelativeTime::days (1));
+        CHECK (Separate::done (dir) == juce::Array<juce::File> ({ dir.getChildFile ("newer"), dir.getChildFile ("older") }) && Separate::done (dir.getChildFile ("none")).isEmpty());
         dir.deleteRecursively();
 
         SongFile::Loaded l; // the song separa.py writes: names and whole files, nothing else
@@ -2205,6 +2210,175 @@ note_offset=2
             std::printf ("MP3 %s: %d channels, %.2f s, peak %.3f\n", mp3.toRawUTF8(), m.getNumChannels(), m.getNumSamples() / 48000.0, m.getMagnitude (0, m.getNumSamples()));
             CHECK (m.getNumSamples() > 0);
         }
+    }
+
+    // ---- Autotune: in tune, same length, timbre kept, breaths untouched, original kept, saved with the song ----
+    {
+        // A sung "a": harmonics shaped by two formants; `pitch` = MIDI note at each second. Noise (a breath) before 0.3 s and after 1.7 s.
+        auto sing = [&] (std::function<double (double)> pitch, double rate)
+        {
+            juce::AudioBuffer<float> b (1, (int) (2 * rate));
+            juce::Random rnd (1);
+            double phase = 0;
+            for (int i = 0; i < b.getNumSamples(); ++i)
+            {
+                const double t = i / rate, hz = Autotune::toHz (pitch (t));
+                double v = 0;
+                phase += hz / rate;
+                if (t >= 0.3 && t < 1.7)
+                    for (int h = 1; h * hz < 8000.0; ++h)
+                    {
+                        auto formant = [&] (double f, double w) { return std::exp (-0.5 * std::pow ((h * hz - f) / w, 2.0)); };
+                        v += (0.1 / h + formant (700, 130) + 0.5 * formant (1200, 150)) * std::sin (juce::MathConstants<double>::twoPi * h * phase);
+                    }
+                b.setSample (0, i, t >= 0.3 && t < 1.7 ? 0.12f * (float) (v * juce::jmin (1.0, (t - 0.3) / 0.02, (1.7 - t) / 0.02)) : 0.02f * (rnd.nextFloat() - 0.5f));
+            }
+            return b;
+        };
+        auto pitchOf = [] (const juce::AudioBuffer<float>& b, double rate)
+        { return Autotune::findPitch ({ b.getReadPointer (0), b.getReadPointer (0) + b.getNumSamples() }, rate); };
+        auto worstCents = [&] (const juce::AudioBuffer<float>& b, double rate, std::function<double (double)> want, double from, double to)
+        {
+            const auto p = pitchOf (b, rate);
+            double w = 0;
+            for (double t = from; t < to; t += Autotune::hopSeconds) w = juce::jmax (w, std::abs (p[(size_t) std::lround (t / Autotune::hopSeconds)] - want (t)) * 100.0);
+            return w;
+        };
+
+        for (double rate : { 44100.0, 48000.0, 96000.0 })
+            for (double note : { 43.0, 57.0, 69.0, 81.0 }) // G2 .. A5
+            {
+                const auto flat = sing ([&] (double) { return note - 0.4; }, rate);
+                const auto robot = Autotune::process (flat, rate, { 3, 0 });
+                const double found = worstCents (flat, rate, [&] (double) { return note - 0.4; }, 0.4, 1.6), left = worstCents (robot, rate, [&] (double) { return note; }, 0.4, 1.6);
+                std::printf ("Autotune %.0f Hz, note %.0f sung 40 cents flat: pitch found within %.1f cents, after Robot %.1f cents off\n", rate, note, found, left);
+                CHECK (found < 5.0 && left < 8.0 && robot.getNumSamples() == flat.getNumSamples());
+            }
+
+        // Vibrato, wide enough to pass halfway to the next note: Strong and Robot reduce it, Natural keeps most of it, all around the right note
+        auto vibrato = [] (double t) { return 57.3 + 0.4 * std::sin (juce::MathConstants<double>::twoPi * 5.5 * t); };
+        auto swing = [&] (const juce::AudioBuffer<float>& b, double& mean)
+        {
+            const auto p = pitchOf (b, sr);
+            const auto r = std::minmax_element (p.begin() + 160, p.begin() + 320); // 0.8 .. 1.6 s
+            mean = std::accumulate (p.begin() + 160, p.begin() + 320, 0.0) / 160.0;
+            return *r.second - *r.first;
+        };
+        const auto sung = sing (vibrato, sr);
+        double m0, m1, m2, m3;
+        const double s0 = swing (sung, m0), s1 = swing (Autotune::process (sung, sr, { 1, 0 }), m1), s2 = swing (Autotune::process (sung, sr, { 2, 0 }), m2);
+        const auto calm = sing ([] (double t) { return 57.2 + 0.3 * std::sin (juce::MathConstants<double>::twoPi * 5.5 * t); }, sr);
+        const double s3 = swing (Autotune::process (calm, sr, { 3, 0 }), m3);
+        std::printf ("Autotune vibrato, semitones: sung %.2f around %.2f, Natural %.2f around %.2f, Strong %.2f around %.2f, Robot (0.60 sung) %.2f around %.2f\n", s0, m0, s1, m1, s2, m2, s3, m3);
+        CHECK (s1 > 0.5 * s0 && std::abs (m1 - 57.0) < 0.1 && s2 < s1 && std::abs (m2 - 57.0) < 0.1 && s3 < 0.15 && std::abs (m3 - 57.0) < 0.05);
+
+        // Key: a C# goes to C or D in C major, stays in any note
+        const auto sharp = sing ([] (double) { return 61.1; }, sr);
+        CHECK (worstCents (Autotune::process (sharp, sr, { 3, 1 }), sr, [] (double) { return 62.0; }, 0.4, 1.6) < 8.0
+               && worstCents (Autotune::process (sharp, sr, { 3, 0 }), sr, [] (double) { return 61.0; }, 0.4, 1.6) < 8.0);
+        CHECK (Autotune::keyName (1) == "C major" && Autotune::keyName (22) == "A minor" && Autotune::inKey (57, 22) && Autotune::inKey (60, 22) && ! Autotune::inKey (61, 22));
+
+        // Breaths come out sample for sample; the voice has the same level, no clicks, and both formants where they were
+        const auto flat = sing ([] (double) { return 56.6; }, sr), done = Autotune::process (flat, sr, { 3, 0 });
+        bool breaths = true;
+        for (int i = 0; i < done.getNumSamples(); ++i) if (i < 0.28 * sr || i > 1.74 * sr) breaths &= done.getSample (0, i) == flat.getSample (0, i);
+        auto step = [&] (const juce::AudioBuffer<float>& b) { float w = 0; for (int i = 1; i < b.getNumSamples(); ++i) w = std::max (w, std::abs (b.getSample (0, i) - b.getSample (0, i - 1))); return w; };
+        auto band = [&] (const juce::AudioBuffer<float>& b, double hz) // energy at the harmonics within 150 Hz, relative to the whole
+        {
+            constexpr int n = 32768;
+            juce::dsp::FFT fft (15);
+            std::vector<float> x (2 * n, 0.0f);
+            for (int i = 0; i < n; ++i) x[(size_t) i] = b.getSample (0, (int) (0.5 * sr) + i) * (0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / n));
+            fft.performFrequencyOnlyForwardTransform (x.data());
+            double in = 0, all = 0;
+            for (int i = 0; i < n / 2; ++i) { const double e = x[(size_t) i] * x[(size_t) i]; all += e; if (std::abs (i * sr / n - hz) < 150.0) in += e; }
+            return juce::Decibels::gainToDecibels (in / all) * 0.5;
+        };
+        const float level = juce::Decibels::gainToDecibels (done.getRMSLevel (0, (int) (0.4 * sr), (int) sr) / flat.getRMSLevel (0, (int) (0.4 * sr), (int) sr)), clicks = step (done) / step (flat);
+        const double f1 = band (done, 700) - band (flat, 700), f2 = band (done, 1200) - band (flat, 1200);
+        std::printf ("Autotune: breaths untouched %d, level %+.2f dB, biggest step %.2fx the original, formants %+.2f / %+.2f dB\n", breaths, level, clicks, f1, f2);
+        CHECK (breaths && std::abs (level) < 1.0f && clicks < 1.3f && std::abs (f1) < 1.5 && std::abs (f2) < 1.5);
+
+        // On a track: set before recording it applies to the take; heard live and in the export; Off gives the original back
+        auto ts = std::make_unique<Song>();
+        ts->prepare (sr, block);
+        auto& ta = ts->tracks[0]->audio;
+        ta.tune = { 3, 10 };
+        ta.add (flat, 0);
+        juce::AudioBuffer<float> heard (1, flat.getNumSamples());
+        heard.clear();
+        ta.addTo (heard, 0, heard.getNumSamples(), 0, sr);
+        CHECK (heard.getSample (0, 48000) == ta.tuned.getSample (0, 48000) && ta.buf.getSample (0, 48000) == flat.getSample (0, 48000));
+        CHECK (worstCents (ts->mixdown (sr), sr, [] (double) { return 57.0; }, 0.4, 1.6) < 8.0);
+        std::array<juce::File, Song::maxTracks> none;
+        SongFile::Loaded lt, off;
+        CHECK (SongFile::parse (SongFile::toJson (*ts, none, true, "s"), lt).isEmpty() && lt.tracks[0]->tune.mode == 3 && lt.tracks[0]->tune.key == 10);
+        ta.clear();
+        CHECK (ta.tune.mode == 0 && ta.tuned.getNumSamples() == 0 && SongFile::parse (SongFile::toJson (*ts, none), off).isEmpty() && off.tracks[0]->tune.mode == 0);
+        for (auto bad : { "[4,0]", "[-1,0]", "[1,25]", "[1]", "3" })
+        {
+            SongFile::Loaded l;
+            CHECK (SongFile::parse (juce::String (R"({"format":"LocalMIDIStudio.song","version":1,"tracks":[{"autotune":)") + bad + "}]}", l).isNotEmpty());
+        }
+
+        // Notes chosen by hand: the part between two times goes to that note, far ones included, and the rest stays automatic
+        auto s = Autotune::Settings { 3, 1 };
+        s.setNote (0.8, 1.2, 64);
+        const auto mine = Autotune::process (flat, sr, s);
+        CHECK (worstCents (mine, sr, [] (double) { return 57.0; }, 0.4, 0.75) < 8.0 && worstCents (mine, sr, [] (double) { return 64.0; }, 0.85, 1.15) < 8.0
+               && worstCents (mine, sr, [] (double) { return 57.0; }, 1.25, 1.6) < 8.0);
+        for (int to : { 45, 50, 52, 54, 60, 64, 69 }) // an octave down .. an octave up
+        {
+            auto away = Autotune::Settings { 3, 0 };
+            away.setNote (0.0, 2.0, to);
+            const auto out = Autotune::process (flat, sr, away);
+            const double off = worstCents (out, sr, [&] (double) { return to; }, 0.4, 1.6), lv = juce::Decibels::gainToDecibels (out.getRMSLevel (0, 19200, 48000) / flat.getRMSLevel (0, 19200, 48000));
+            std::printf ("Autotune by hand, %+d semitones: %.1f cents off, level %+.1f dB, biggest step %.2fx\n", to - 57, off, lv, step (out) / step (flat));
+            CHECK (off < 10.0 && std::abs (lv) < 4.0 && step (out) / step (flat) < 1.5f);
+        }
+        const auto sungPitch = pitchOf (flat, sr);
+        auto parts = Autotune::blocks (Autotune::targets (sungPitch, s));
+        CHECK (parts.size() == 3 && parts[0].note == 57 && ! parts[0].fixed && parts[1].note == 64 && parts[1].fixed && std::abs (parts[1].from - 0.8) < 1e-6 && std::abs (parts[1].to - 1.2) < 1e-6);
+        s.setNote (0.9, 1.0, 62); // inside the first: it stays on both sides
+        CHECK (s.fixed.size() == 3 && s.fixed[0].to == 0.9 && s.fixed[1].note == 62 && s.fixed[2].from == 1.0 && s.fixed[2].to == 1.2 && s.fixed[2].note == 64);
+        ts->tracks[0]->audio.tune = s;
+        ts->tracks[0]->audio.add (flat, 0);
+        SongFile::Loaded lh, ld;
+        CHECK (SongFile::parse (SongFile::toJson (*ts, none, true, "s"), lh).isEmpty() && lh.tracks[0]->tune.fixed.size() == 3 && lh.tracks[0]->tune.fixed[1].note == 62
+               && lh.tracks[0]->tune.fixed[1].from == 0.9 && SongFile::parse (SongFile::toJson (*ts, none, false), ld).isEmpty() && ld.tracks[0]->tune.fixed.empty());
+        for (auto bad : { "[[0,1]]", "[[1,1,60]]", "[[-1,1,60]]", "[[0,1,128]]", "[5]" })
+        {
+            SongFile::Loaded l;
+            CHECK (SongFile::parse (juce::String (R"({"format":"LocalMIDIStudio.song","version":1,"tracks":[{"autotuneNotes":)") + bad + "}]}", l).isNotEmpty());
+        }
+        auto back = lh.tracks[0]->tune;
+        back.setNote (0.9 + 1e-12, 1.0 - 1e-12, -1); // times as read back from a file: no sliver of it left
+        CHECK (back.fixed.size() == 2);
+        s.setNote (0.0, 2.0, -1);
+        CHECK (s.fixed.empty());
+
+        // Odd inputs: silence, a few samples, stereo; and the time it takes
+        juce::AudioBuffer<float> silence (1, 48000), tiny (1, 10), wide (2, flat.getNumSamples()), minute (1, 60 * 48000);
+        silence.clear(); tiny.clear();
+        for (int c = 0; c < 2; ++c) wide.copyFrom (c, 0, flat, 0, 0, flat.getNumSamples());
+        for (int i = 0; i < 30; ++i) minute.copyFrom (0, i * 2 * 48000, flat, 0, 0, 2 * 48000);
+        const auto both = Autotune::process (wide, sr, { 3, 0 });
+        CHECK (Autotune::process (silence, sr, { 3, 0 }).getMagnitude (0, 48000) == 0.0f && Autotune::process (tiny, sr, { 3, 0 }).getNumSamples() == 10
+               && both.getSample (0, 48000) == both.getSample (1, 48000) && Autotune::process (flat, sr, { 0, 0 }).getNumSamples() == 0);
+        const double t0 = juce::Time::getMillisecondCounterHiRes();
+        Autotune::process (minute, sr, { 2, 0 });
+        const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
+        const auto minutePitch = pitchOf (minute, sr);
+        const double t1 = juce::Time::getMillisecondCounterHiRes();
+        Autotune::process (minute, sr, { 2, 0 }, minutePitch);
+        std::printf ("Autotune cost: %.0f ms per minute of voice, %.0f after moving a note\n", ms, juce::Time::getMillisecondCounterHiRes() - t1);
+        CHECK (ms < 3000.0);
+        if (const auto wav = juce::SystemStats::getEnvironmentVariable ("LMS_AUTOTUNE", {}); wav.isNotEmpty()) // optional: a real voice, tuned in every mode next to it
+            for (int mode = 1; mode < Autotune::modeNames.size(); ++mode)
+            {
+                const auto v = readAudioFile (juce::File (wav), sr, 600.0);
+                writeWav (Autotune::process (v, sr, { mode, 0 }), sr, juce::File (wav).getSiblingFile (juce::File (wav).getFileNameWithoutExtension() + "-" + Autotune::modeNames[mode] + ".wav"));
+            }
     }
 
     // ---- Deleting a track: the later ones move up, the freed one comes back clean ----

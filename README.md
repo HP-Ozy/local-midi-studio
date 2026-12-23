@@ -5,7 +5,7 @@
 ### 🎨 Don't adapt to the tool. Change the tool to fit your style.
 
 **Play, record and mix music on your PC, completely offline.**<br>
-A synthesizer, drum machine and multitrack recorder in one small Windows app: no installation, no account, no internet.
+A synthesizer, drum machine, multitrack recorder, **autotune** and **song splitter** in one Windows app: no account, no subscription.
 
 <img alt="License GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-f0a030?style=for-the-badge">
 <img alt="Windows" src="https://img.shields.io/badge/platform-Windows-3fa7d6?style=for-the-badge&logo=windows">
@@ -18,14 +18,44 @@ A synthesizer, drum machine and multitrack recorder in one small Windows app: no
 
 </div>
 
+## 🎤 Free autotune, and you choose the notes
+
+**Sing, press *Autotune*, and your voice is in tune.** No plugin to buy, no subscription, no upload: it is built into the app.
+
+- 🌿 **Three characters**: *Natural* keeps your vibrato, *Strong* is clearly in tune, *Robot* is the famous effect.
+- 🎯 **You decide the melody**: the **Voice** tab draws what you sang as notes. Drag one up or down and your voice sings the new note.
+- 🎼 **In the key of your song**: major or minor, or simply the nearest note.
+- 🔁 **Nothing to lose**: your original recording is always kept. Try, change your mind, switch it off.
+
+![Autotune: your voice as notes you can drag](assets/screenshot-voice.png)
+
+<div align="center"><sub>Grey: what was sung. White: what you hear. The orange note was moved by hand.</sub></div>
+
+## 🪓 Take songs apart, and learn how hits are made
+
+**How does that bass line go? What are the drums really doing under the voice?** Drop in a song you love and hear every part by itself: bass, guitar, piano, voice, kick, snare, toms, hi-hat, ride, crash.
+
+- 👂 **Listen like a producer**: press ▶ on one part, or click its wave to jump to the moment that gives you chills.
+- 🧱 **See the arrangement**: at a glance, when each part comes in, drops out and comes back.
+- 🎹 **Practise with the band**: open the parts as a song, mute the bass or the voice and play it yourself.
+- ✍️ **Then make your own**: use what you learned with the synth, the drum pads and the 16 tracks, in the same app.
+
+![Split: every part of a song, each with its own Play button](assets/screenshot-split.png)
+
+<div align="center"><sub>Free and on your own PC: no credits, no minutes to buy, your songs are never uploaded.<br>For learning and practice: splitting a song gives you no rights over it.</sub></div>
+
+> **Autotune** and **Split** are newer than version 0.2.0 on the Releases page: for now, get them by [building from source](#building).
+
 ## 🔓 Free, and really yours
 
 | | Local MIDI Studio | Typical paid plugin |
 |---|---|---|
 | 💸 **Price** | Free: every sound, knob and effect, no paid version | You pay for each one, or every month |
+| 🎤 **Autotune** | Included, with every note editable by hand | Often a separate purchase |
+| 🪓 **Splitting songs** | Included, as many songs as you like, on your PC | Often a separate service, with credits or limits |
 | 🎛️ **Your own sounds** | Build them with the synth and its effects and save them as presets, or play your own recordings as an instrument | You start from what the maker decided |
 | 🎨 **The tool itself** | All the code is here: change the colours, the knobs, the layout, or add the instrument or effect you are missing | Closed: you can't change how it works |
-| 🔌 **Account and internet** | Never needed (internet only if you want to download extra free instruments) | Often needed to activate it |
+| 🔌 **Account and internet** | Never needed (internet only to download extra free instruments, and once for what *Split* needs) | Often needed to activate it |
 
 **Make it yours:** without programming, save your presets, load your own samples, tie any knob to your keyboard (*MIDI Learn*) and choose what a new song starts with. With some C++, change anything: the synth and its effects are in [`src/Synth.h`](src/Synth.h), the whole window is in [`src/Main.cpp`](src/Main.cpp).
 
@@ -34,10 +64,15 @@ A synthesizer, drum machine and multitrack recorder in one small Windows app: no
 ## 🎵 What it does
 
 - 🎹 **Play sounds** with a USB-MIDI keyboard, the computer keyboard or the mouse: synths, pianos, strings, guitars and more.
+- 🎛️ **Shape your own sounds**: two oscillators, filter, LFO, chorus, delay, reverb and saturation. Tie any knob to your keyboard.
 - 🥁 **Make beats** with 16 drum pads or a step grid.
-- 🎼 **Record songs** on up to 16 tracks, one instrument per track, and fix wrong notes afterwards.
-- 🎤 **Add your voice** from a microphone, or drop audio files (WAV, MP3, FLAC...) onto a track.
-- 🪓 **Split a song**: give it an audio file and get back its bass, guitar, piano, voice and each piece of the drums, cymbals included.
+- 🎼 **Record songs** on up to 16 tracks, one instrument per track. Loop a few bars and add a layer at every pass.
+- ✏️ **Fix and write notes** by hand: move, stretch, copy, change how hard they hit, put them in time with *Quantize*.
+- 🧩 **Build the arrangement**: make patterns (loops) and place them on the playlist: intro, verse, drop.
+- 🎤 **Add your voice** from a microphone, tune it with the built-in autotune and change its melody note by note.
+- ✂️ **Use audio files** (WAV, MP3, FLAC...): drop them on a track, cut, move and duplicate them.
+- 🪓 **Split a song** into its parts, hear each one alone and add the ones you want to your song.
+- 📚 **Study the genres**: ready-made house, hip hop, rock, bossa nova and reggae loops to open and take apart (from the source code, `tools/genres.py`).
 - 💾 **Save and share**: open MIDI files, save your songs, export the mix as a WAV file.
 
 Everything runs on your computer. Nothing is sent anywhere.
@@ -50,6 +85,7 @@ Everything runs on your computer. Nothing is sent anywhere.
 | 🎧 **Headphones or speakers** | any kind |
 | 🎹 **A MIDI keyboard** | optional: any USB-MIDI keyboard works, without drivers. Without one, play with the computer keys or the on-screen piano. |
 | 🎤 **A microphone** | optional, only to record your voice |
+| 🪓 **For Split** | optional: about 4 GB of disk, downloaded the first time; an NVIDIA card makes it much faster |
 
 ## 🚀 Start in 4 steps
 
@@ -68,8 +104,8 @@ The window has three areas, top to bottom:
 
 | Area | What's in it |
 |---|---|
-| **Top bar** | **Rec**, **Rec voice**, **<<** (back one bar), **Play**, **Stop**, **>>** (forward one bar), tempo (BPM), metronome (**Click**), **Master** volume. On the right: **File** (new, open, save, MIDI files, WAV export) and **Audio settings**. |
-| **SONG** | Your tracks. **Tracks** shows them all side by side; **Playlist** places patterns (loops) to build the song; **Notes** opens the selected track's notes to edit them. |
+| **Top bar** | **Rec**, **Rec voice**, **Autotune**, **<<** (back one bar), **Play**, **Stop**, **>>** (forward one bar), tempo (BPM), metronome (**Click**), **Master** volume. On the right: **File** (new, open, save, MIDI files, WAV export) and **Audio settings**. |
+| **SONG** | Your tracks. **Tracks** shows them all side by side; **Playlist** places patterns (loops) to build the song; **Notes** opens the selected track's notes to edit them; **Voice** shows its voice as notes and lets you change them; **Split** takes a song apart. |
 | **Sound / Drums** | How the selected track sounds. **Sound**: instrument, presets and 7 main knobs (**All controls** shows every knob). **Drums**: the drum kit and its pads. |
 
 At the bottom, **Keyboard** shows or hides the on-screen piano, and **Log** shows what the app is doing.
@@ -166,6 +202,8 @@ A **pattern** is a loop of 1 to 16 bars that can hold notes on every track at on
 <hr/>
 
 - **Rec voice** (top bar): select a track, press it and sing after the count-in; press it again (or Stop) to finish. The first time it opens *Audio settings*: pick your microphone under *Input*.
+- **Autotune** (top bar, next to Rec voice): puts the selected track's voice in tune, already recorded or still to record. *Natural* is gentle and keeps the vibrato, *Strong* is clearly in tune, *Robot* is the famous effect. If you know the key of the song pick it under *Key of the song*; otherwise leave *Any note*. The original voice is always kept: *Off* brings it back. It is saved with the song and is in the WAV export. For one voice at a time, not for choirs or whole songs; you hear it when you play back, not while you sing.
+- **Voice** (tab in SONG, or *Autotune* → *See and change the notes...*): the selected track's voice as notes, a block for each one with the note autotune takes it to. The grey line is what you sang, the white one what you hear. **Drag a block up or down** to send that part of the voice to another note, even outside the key; it turns orange. *Double-click*: automatic again. *Right-click*: split it in two, to give each half its own note. At the top right it says what is sung and where it goes at the playhead. Best within about 5 semitones: further away the voice sounds artificial. Saved with the song.
 - **Audio files**: drag WAV, MP3, FLAC, Ogg or AIFF files from Explorer onto a track; each plays from where you drop it (below the last track: a new track).
 - **Editing**: drag a clip to move it (Shift: snap to 1/16), drag its edges to cut the start or the end. Right-click a clip: *Split here*, *Duplicate* (Ctrl+D), *Delete* (Del), *Untrim*.
 - **Zoom**: Ctrl+wheel over SONG zooms around the mouse, the wheel scrolls in time, double-click on empty space shows the whole song.
@@ -180,6 +218,8 @@ A **pattern** is a loop of 1 to 16 bars that can hold notes on every track at on
 **Split** (next to the SONG tabs): drop a song there, or *Choose a song...* (WAV, MP3, FLAC, Ogg, AIFF; up to 10 minutes). It tells apart **bass, guitar, piano, voice, other** and, in the drums, **kick, snare, toms, hi-hat, ride, crash**.
 
 - Each element found gets a row: how loud it is and when it plays. What is not in the song is listed at the bottom.
+- **Play** (the triangle on each row): hear that element by itself; press again, *Stop* or Space to stop. Click its wave to hear it from that point. The *Master* volume applies.
+- **Already split...**: the songs split before, the latest first. Pick one and its elements are back, without splitting again.
 - **Open as a new song**: every element on its own named track, to mute, solo, mix or play over. **+ Song** adds a single element to the song you have open.
 - **Show files**: the WAVs, in `Documents\LocalMIDIStudio\Separated\<song>\Audio`. Splitting the same song again makes a new folder.
 - **The first time** it asks, then downloads about 4 GB into the `separator` folder of your library: this needs [uv](https://docs.astral.sh/uv) (free) and some minutes. After that it works without internet, and your songs never leave the PC. To uninstall it, delete that folder.
@@ -201,6 +241,7 @@ A **pattern** is a loop of 1 to 16 bars that can hold notes on every track at on
 | Sound arrives late | With *Windows Audio* expect ~20 ms. For less: **Audio settings** → *Windows Audio (Exclusive Mode)* or *(Low Latency Mode)*, buffer 128–256 samples. |
 </details>
 
+<a id="building"></a>
 <details>
 <summary><h3 style="display: inline;">🕳️ Building from source [click to expand]</h3></summary>
 <hr/>

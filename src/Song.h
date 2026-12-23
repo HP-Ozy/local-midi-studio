@@ -63,6 +63,7 @@ struct Song
             t->scratch.setSize (2, juce::jmax (maxBlock, 1));
             t->midi.ensureSize (MidiQueue::capacity * 16);
             t->in.setSize (2, juce::jmax (maxBlock, 1));
+            t->audio.rate = sampleRate;
         }
     }
 

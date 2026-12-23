@@ -8,6 +8,8 @@
 //   "audio":"<song name>-trackN.wav" (recorded voice or dropped file, in the Audio folder next to the song; optional),
 //   "regions":[[start,in,out,lo,hi],...] seconds: where each part sounds in the song, the part of the WAV heard, and
 //   the extent of its original file in the WAV (-1 = the end). Songs from before regions: "audioStart","audioIn","audioOut"}],
+//   A track's optional "autotune":[mode,key] (Autotune::Settings) is applied to "audio", which is always the original voice;
+//   "autotuneNotes":[[from,to,note],...] are the notes chosen by hand, in seconds of the WAV.
 //   "patterns":[{"name","bars","parts":[[[beats,b0,b1,b2],...] per track]}],"playlist":[[pattern,lane,bar],...]} (optional).
 // With patterns, each track's "events" are the compiled playlist: an app without patterns still plays the song.
 // Files may be hand-edited: loading validates everything into a separate copy first, so a bad file never leaves a
@@ -50,6 +52,13 @@ inline juce::String toJson (Song& song, const std::array<juce::File, Song::maxTr
         o->setProperty ("mute", t.mute.load());
         o->setProperty ("solo", t.solo.load());
         o->setProperty ("events", events);
+        if (t.audio.tune.mode > 0 || t.audio.tune.key > 0) o->setProperty ("autotune", juce::Array<juce::var> { t.audio.tune.mode, t.audio.tune.key });
+        if (notes && ! t.audio.tune.fixed.empty())
+        {
+            juce::Array<juce::var> chosen;
+            for (const auto& f : t.audio.tune.fixed) chosen.add (juce::Array<juce::var> { f.from, f.to, f.note });
+            o->setProperty ("autotuneNotes", chosen);
+        }
         if (notes && audioStem.isNotEmpty() && ! t.audio.empty())
         {
             o->setProperty ("audio", audioName (audioStem, i));
@@ -93,7 +102,7 @@ inline juce::String toJson (Song& song, const std::array<juce::File, Song::maxTr
 
 struct Loaded // a fully validated song, applied by the caller while the transport is stopped
 {
-    struct Track { SynthParams params; juce::MidiMessageSequence clip; juce::String name, instrument, audio; std::vector<std::array<double, 5>> regions; bool mute = false, solo = false; };
+    struct Track { SynthParams params; juce::MidiMessageSequence clip; juce::String name, instrument, audio; std::vector<std::array<double, 5>> regions; Autotune::Settings tune; bool mute = false, solo = false; };
     std::vector<std::unique_ptr<Track>> tracks;
     Patterns::Set patterns; // empty: a song without patterns
     double bpm = 120.0;
@@ -159,6 +168,24 @@ inline juce::String parse (const juce::String& text, Loaded& out)
         t->audio = tv["audio"].toString();
         if (t->audio.isNotEmpty() && (juce::File::createLegalFileName (t->audio) != t->audio || ! t->audio.endsWithIgnoreCase (".wav")))
             return "track " + juce::String (i + 1) + ": audio must be a .wav file name next to the song"; // no paths: a song can't point elsewhere
+        if (tv.hasProperty ("autotune"))
+        {
+            const auto* a = tv["autotune"].getArray();
+            if (a == nullptr || a->size() != 2) return "track " + juce::String (i + 1) + ": malformed autotune";
+            t->tune.mode = (*a)[0];
+            t->tune.key = (*a)[1];
+            if (t->tune.mode < 0 || t->tune.mode >= Autotune::modeNames.size() || t->tune.key < 0 || t->tune.key >= Autotune::keys)
+                return "track " + juce::String (i + 1) + ": invalid autotune";
+        }
+        if (const auto* chosen = tv["autotuneNotes"].getArray())
+            for (const auto& fv : *chosen)
+            {
+                const auto* a = fv.getArray();
+                if (a == nullptr || a->size() != 3) return "track " + juce::String (i + 1) + ": malformed autotune note";
+                const Autotune::Fixed f { (*a)[0], (*a)[1], (*a)[2] };
+                if (! (f.from >= 0.0 && f.from < f.to && f.to <= 24 * 3600.0) || f.note < 0 || f.note > 127) return "track " + juce::String (i + 1) + ": invalid autotune note";
+                t->tune.setNote (f.from, f.to, f.note); // sorts them, and overlaps can't get in
+            }
         if (const auto* regions = tv["regions"].getArray())
         {
             if (regions->size() > AudioClip::maxRegions) return "track " + juce::String (i + 1) + ": more than " + juce::String (AudioClip::maxRegions) + " audio regions";

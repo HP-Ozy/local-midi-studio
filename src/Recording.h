@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "Synth.h"
+#include "Autotune.h"
 
 // A take is a juce::MidiMessageSequence with timestamps in seconds from the start of recording.
 
@@ -96,13 +97,24 @@ struct AudioClip
 
     juce::AudioBuffer<float> buf { 1, 0 };
     std::vector<float> peaks; // GUI: max |sample| per peakBlock of buf, for drawing
+    Autotune::Settings tune;           // the whole track's
+    juce::AudioBuffer<float> tuned { 1, 0 }; // buf with autotune, heard instead of it; empty: off. buf always keeps the original
+    std::vector<double> pitchFound;    // GUI: findPitch of buf, once asked for (pitch())
+    double rate = 48000.0;             // of buf, for autotune (Song::prepare)
     std::array<Region, maxRegions> regions;
     std::atomic<int> count { 0 };
 
     bool empty() const { return count.load() == 0; }
     juce::int64 end() const { juce::int64 e = 0; for (int i = 0; i < count; ++i) e = juce::jmax (e, regions[(size_t) i].end()); return e; } // song sample after the last one heard
 
-    void clear() { count = 0; buf.setSize (1, 0); peaks.clear(); } // transport stopped
+    void clear() { count = 0; buf.setSize (1, 0); tuned.setSize (1, 0); tune = {}; pitchFound.clear(); peaks.clear(); } // transport stopped
+
+    const std::vector<double>& pitch() // GUI: the slow part of autotune, kept until buf changes
+    {
+        if (pitchFound.empty() && buf.getNumSamples() > 0) pitchFound = Autotune::findPitch (Autotune::toMono (buf), rate);
+        return pitchFound;
+    }
+    juce::AudioBuffer<float> tunedWith (const Autotune::Settings& s) { return Autotune::process (buf, rate, s, s.mode > 0 ? pitch() : pitchFound); }
 
     // Transport stopped. Appends `b` to buf (mono becomes stereo if either is stereo); returns where it starts in buf.
     int append (const juce::AudioBuffer<float>& b)
@@ -115,6 +127,8 @@ struct AudioClip
             next.copyFrom (c, lo, b, juce::jmin (c, b.getNumChannels() - 1), 0, b.getNumSamples());
         }
         buf = std::move (next);
+        pitchFound.clear();
+        tuned = tunedWith (tune); // shortcut: the whole track again and on the calling (GUI) thread, about 1 s every 5 min of voice; only the new part or a thread if it annoys
         peaks.resize ((size_t) (buf.getNumSamples() + peakBlock - 1) / peakBlock, 0.0f);
         for (int i = lo - lo % peakBlock; i < buf.getNumSamples(); ++i)
         {
@@ -194,6 +208,7 @@ struct AudioClip
     void addTo (juce::AudioBuffer<float>& dst, int dstStart, int n, juce::int64 p0, double rate, juce::int64 wrapAt = 0) const
     {
         const float fade = (float) juce::jmax (1.0, fadeSeconds * rate);
+        const auto& src = tuned.getNumSamples() > 0 ? tuned : buf;
         const int last = buf.getNumChannels() - 1, regionsNow = count.load();
         for (int ri = 0; ri < regionsNow; ++ri)
         {
@@ -207,7 +222,7 @@ struct AudioClip
                 const auto q = p - s + i0; // the buffer sample heard at song sample p
                 if (q < i0 || q >= o) continue;
                 const float g = juce::jmin (1.0f, fi ? (float) (q - i0 + 1) / fade : 1.0f, fo ? (float) (o - q) / fade : 1.0f);
-                for (int c = 0; c < dst.getNumChannels(); ++c) dst.addSample (c, dstStart + k, g * buf.getSample (juce::jmin (c, last), (int) q));
+                for (int c = 0; c < dst.getNumChannels(); ++c) dst.addSample (c, dstStart + k, g * src.getSample (juce::jmin (c, last), (int) q));
             }
         }
     }

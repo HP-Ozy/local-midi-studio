@@ -102,4 +102,15 @@ inline std::vector<Element> read (const juce::File& out)
         }
     return all;
 }
+
+// The songs split so far, in `folder`: those that finished, the latest first.
+inline juce::Array<juce::File> done (const juce::File& folder)
+{
+    juce::Array<juce::File> all;
+    for (const auto& d : folder.findChildFiles (juce::File::findDirectories, false))
+        if (d.getChildFile ("elements.json").existsAsFile()) all.add (d);
+    std::sort (all.begin(), all.end(), [] (const juce::File& a, const juce::File& b)
+               { return a.getChildFile ("elements.json").getLastModificationTime() > b.getChildFile ("elements.json").getLastModificationTime(); });
+    return all;
+}
 } // namespace Separate
