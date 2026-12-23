@@ -94,8 +94,6 @@ Everything runs on your computer. Nothing is sent anywhere.
 
 Want to hear a full song first? **File** → *Open MIDI file...* and press **Play**.
 
-> The latest release may be older than this page. To get everything described here, build from source (see below).
-
 ## 🖥️ The window at a glance
 
 The window has three areas, top to bottom:
@@ -256,7 +254,7 @@ ctest --test-dir build --output-on-failure
 
 The app lands in `build/LocalMIDIStudio_artefacts/Release/`. `tests/RenderTest.cpp` renders the real engine offline (notes, velocity, sustain, polyphony, voice stealing, clipping, tuning, determinism, CPU time), no hardware needed:
 
-- `RenderTest <folder>` writes listening references (see `docs/measurements/p1-refs`)
+- `RenderTest <folder>` writes short WAVs to listen to
 - `RenderTest --stress 30` runs a silent 30-minute real-time stress test on the default audio device
 - `RenderTest --probe <file.sfz|file.mid>` checks that a library loads and plays, or lists the parts of a MIDI file
 - `RenderTest --song <file.lmsong> <out.wav>` exports a song without opening the app (no voice or audio-file tracks)
@@ -264,7 +262,7 @@ The app lands in `build/LocalMIDIStudio_artefacts/Release/`. `tests/RenderTest.c
 
 On Windows build from PowerShell: from Git Bash `juceaide.exe` can stop with 0xc0000139, because it finds another DLL first.
 
-Engineering rules for changes to the audio engine are in [docs/ENGINEERING.md](docs/ENGINEERING.md).
+How the code is organised, and the rules for changing the sound, are in [docs/ENGINEERING.md](docs/ENGINEERING.md).
 </details>
 
 ## 🎹 Sample libraries

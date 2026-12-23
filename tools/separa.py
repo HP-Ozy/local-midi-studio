@@ -22,7 +22,7 @@ NAMES = {  # in the order of the tracks; the second track is the app's drum trac
     "bass": "Bass", "kick": "Kick", "snare": "Snare", "toms": "Toms", "hh": "Hi-hat", "ride": "Ride", "crash": "Crash",
     "guitar": "Guitar", "piano": "Piano", "vocals": "Voice", "other": "Other",
 }
-FOUND_DB = -30.0  # an element is there if its loudest second is above this, from the level of the whole song. In six songs whose instruments we know the quietest real one was at -24, the absent ones below -70; but open hi-hats can leave a false ride at -22
+FOUND_DB = -30.0  # an element is there if its loudest second is above this, from the level of the whole song. In test songs with known instruments the quietest real one was at -24, the absent ones below -70; but open hi-hats can leave a false ride at -22
 STRIP = 400  # points of the activity drawn in the tab
 
 
