@@ -44,8 +44,6 @@ A synthesizer, drum machine, multitrack recorder, **autotune** and **song splitt
 
 <div align="center"><sub>Free and on your own PC: no credits, no minutes to buy, your songs are never uploaded.<br>For learning and practice: splitting a song gives you no rights over it.</sub></div>
 
-> **Autotune** and **Split** are newer than version 0.2.0 on the Releases page: for now, get them by [building from source](#building).
-
 ## 🔓 Free, and really yours
 
 | | Local MIDI Studio | Typical paid plugin |
