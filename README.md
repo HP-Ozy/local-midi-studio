@@ -88,10 +88,8 @@ Everything runs on your computer. Nothing is sent anywhere.
 ## 🚀 Start in 4 steps
 
 > The buttons of the app are in **Italian**. This page gives each name as you see it, with its meaning.
->
-> **The download is older than this page.** The [0.3.0 release](../../releases/latest) has the same sound engine but the previous window, in English. For the window described here, [build from source](#building).
 
-1. **Get the app**: build it (see below), or download `LocalMIDIStudio-<version>-win64.exe` from the [Releases](../../releases/latest) page. It is a single file: no installation, put it anywhere.
+1. **Download** `LocalMIDIStudio-<version>-win64.exe` from the [Releases](../../releases/latest) page. It is a single file: no installation, put it anywhere.
 2. **Open it.** If Windows SmartScreen warns about an unknown app, click *More info* → *Run anyway*.
 3. **Pick your headphones:** **Impostazioni audio** (audio settings, bottom right) → *Uscita* (output) → your headphones, then press **Prova** (test): you should hear a tone.
 4. **Play.** Plug in your keyboard (before or after opening the app), or use the computer keys `A W S E D F T G Y H U J K` (the `A` key is C). That's it.

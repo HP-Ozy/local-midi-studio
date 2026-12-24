@@ -3955,7 +3955,7 @@ class App : public juce::JUCEApplication
 {
 public:
     const juce::String getApplicationName() override    { return "Local MIDI Studio"; }
-    const juce::String getApplicationVersion() override { return "0.3.0"; }
+    const juce::String getApplicationVersion() override { return "0.4.0"; }
 
     void initialise (const juce::String&) override
     {
