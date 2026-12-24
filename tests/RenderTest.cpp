@@ -19,7 +19,7 @@
 #include "Song.h"
 #include "SongFile.h"
 #include "Patterns.h"
-#include "Steps.h"
+#include "Grid.h"
 #include "Notes.h"
 #include <thread>
 #include <set>
@@ -355,6 +355,20 @@ static int runSplit (const juce::File& song, const juce::File& out)
     if (err.isNotEmpty()) { std::printf ("SPLIT FAILED: %s\n", err.toRawUTF8()); return 1; }
     for (auto& e : Separate::read (out)) std::printf ("%-7s %s %4.0f dB\n", e.name.toRawUTF8(), e.found ? "found " : "absent", e.db);
     return 0;
+}
+
+// tolerance: seconds two times may differ by (a pattern keeps beats, so its clip comes back with rounding)
+static bool sameClip (const juce::MidiMessageSequence& a, const juce::MidiMessageSequence& b, double tolerance = 0.0)
+{
+    if (a.getNumEvents() != b.getNumEvents()) return false;
+    for (int i = 0; i < a.getNumEvents(); ++i)
+    {
+        const auto& x = a.getEventPointer (i)->message;
+        const auto& y = b.getEventPointer (i)->message;
+        if (std::abs (x.getTimeStamp() - y.getTimeStamp()) > tolerance || x.getRawDataSize() != y.getRawDataSize()
+            || std::memcmp (x.getRawData(), y.getRawData(), (size_t) x.getRawDataSize()) != 0) return false;
+    }
+    return true;
 }
 
 int main (int argc, char** argv)
@@ -1830,26 +1844,24 @@ note_offset=2
         CHECK (refusedCount == (int) std::size (bad));
     }
 
-    // Step sequencer: pattern -> clip (repeated, on the sixteenths) -> pattern; a slightly loose take reads as the same pattern.
+    // Note grid: a cell on and off, a long note removed whole from any of its cells, a bar repeated, the tempo changed.
     {
-        Steps::Pattern p {};
-        std::array<int, Steps::rows> sounds {};
-        for (int r = 0; r < Steps::rows; ++r) sounds[(size_t) r] = 36 + r;
-        for (int s : { 0, 4, 8, 12 }) p[0][(size_t) s] = true;  // kick
-        for (int s : { 4, 12 }) p[1][(size_t) s] = true;        // snare
-        for (int s = 0; s < 16; s += 2) p[2][(size_t) s] = true; // hats
-        const double bar = 2.0; // 120 BPM
-        const auto clip = Steps::render (p, sounds, bar, 2);
-        int ons = 0; bool kickAt2_5 = false;
-        for (auto* e : clip) if (e->message.isNoteOn()) { ++ons; kickAt2_5 |= e->message.getNoteNumber() == 36 && std::abs (e->message.getTimeStamp() - 2.5) < 1e-9; }
-        juce::MidiMessageSequence loose;
-        for (auto* e : clip) loose.addEvent (e->message, (e->message.getNoteNumber() % 2 == 0 ? 0.012 : -0.012));
-        loose.updateMatchedPairs();
-        const bool roundTrip = Steps::read (clip, sounds, bar) == p, looseOk = Steps::read (loose, sounds, bar) == p;
-        std::printf ("Steps: %d notes in 2 bars (want 28), kick at 2.5 s %d, round trip %d, loose take %d, same %d/%d\n",
-                     ons, kickAt2_5, roundTrip, looseOk, Steps::same (clip, Steps::render (p, sounds, bar, 2)), Steps::same (clip, loose));
-        CHECK (ons == 28 && kickAt2_5 && roundTrip && looseOk);
-        CHECK (Steps::same (clip, Steps::render (p, sounds, bar, 2)) && ! Steps::same (clip, loose) && ! Steps::same (clip, Steps::render (p, sounds, bar, 1)));
+        const double bar = 2.0, step = bar / Grid::steps; // 120 BPM
+        std::vector<Notes::Note> notes;
+        CHECK (Grid::toggle (notes, 60, 4, step, false) == 0 && std::abs (notes[0].start - 0.5) < 1e-9 && std::abs (notes[0].end - 0.625) < 1e-9);
+        CHECK (Grid::toggle (notes, 60, 4, step, false) == -1 && notes.empty());
+        notes.push_back ({ 0.01, 0.49, 60, 90, 1 }); // played by hand: cells 0..3
+        CHECK (Grid::covers (notes[0], 60, 3, step, false) && ! Grid::covers (notes[0], 60, 4, step, false) && ! Grid::covers (notes[0], 60, 3, step, true));
+        CHECK (Grid::toggle (notes, 60, 2, step, false) == -1 && notes.empty());
+
+        notes = { { -0.0 + 0.0, 0.1, 36, 100, 10 }, { 1.99, 2.1, 38, 100, 10 }, { 4.5, 4.6, 42, 100, 10 }, { 8.0, 8.1, 49, 100, 10 } }; // the second: bar 2, slightly early
+        Grid::repeatBar (notes, 0, 4, bar); // bars 2-4 become bar 1; bar 5 is out of the range
+        int kicks = 0; for (auto& n : notes) kicks += n.note == 36 ? 1 : 0;
+        CHECK (notes.size() == 5 && kicks == 4 && std::any_of (notes.begin(), notes.end(), [] (const Notes::Note& n) { return n.note == 49; }));
+
+        const auto slow = Grid::retimed (Notes::write (notes, {}), 2.0);
+        CHECK (Notes::read (slow).size() == notes.size() && std::abs (slow.getEndTime() - 16.2) < 1e-9);
+        std::printf ("Note grid: toggle, long notes, repeat a bar, retime ok\n");
     }
 
     // Piano roll: read -> write keeps every note and the non-note events; back-to-back repeats of one key both sound;
@@ -1956,7 +1968,7 @@ note_offset=2
         CHECK (Patterns::fromSong (*song, whole) && whole.bars == 3);
         ws.patterns = { whole };
         ws.playlist = { { 0, 0, 0 } };
-        CHECK (Steps::same (Patterns::compile (ws, 0, 0.5), song->tracks[0]->clip, 1e-9) && Steps::same (Patterns::compile (ws, 1, 0.5), song->tracks[1]->clip, 1e-9));
+        CHECK (sameClip (Patterns::compile (ws, 0, 0.5), song->tracks[0]->clip, 1e-9) && sameClip (Patterns::compile (ws, 1, 0.5), song->tracks[1]->clip, 1e-9));
 
         // Song file: patterns and playlist round trip, tracks' events = the compiled playlist, bad blocks refused
         song->tracks[0]->clip.clear(); // whatever the clips hold now, the file gets the compiled song
@@ -1965,8 +1977,8 @@ note_offset=2
         SongFile::Loaded l, old;
         CHECK (SongFile::parse (json, l).isEmpty() && l.patterns.patterns.size() == 2 && l.patterns.playlist.size() == 3
                && l.patterns.patterns[1].name == "B" && l.patterns.patterns[1].bars == 2 && l.patterns.playlist[2].lane == 1
-               && Steps::same (l.tracks[0]->clip, Patterns::compile (set, 0, 0.5), 1e-9)
-               && Steps::same (l.patterns.patterns[0].parts[0], set.patterns[0].parts[0], 1e-9));
+               && sameClip (l.tracks[0]->clip, Patterns::compile (set, 0, 0.5), 1e-9)
+               && sameClip (l.patterns.patterns[0].parts[0], set.patterns[0].parts[0], 1e-9));
         CHECK (SongFile::parse (SongFile::toJson (*song, none), old).isEmpty() && old.patterns.empty()); // songs without patterns stay so
         auto refused = [&] (int block, juce::Array<juce::var> bad, int bars)
         {

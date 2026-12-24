@@ -6,11 +6,12 @@ For anyone who wants to change the code. To use the app, the [README](../README.
 
 | File | What it does |
 |---|---|
-| `src/Main.cpp` | The whole window: buttons, tabs, editors, menus |
+| `src/Main.cpp` | The whole window: buttons, tabs, editors, menus (texts in Italian) |
+| `src/Look.h` | Colours, fonts, how buttons and sliders are drawn; `"..."_u` for texts with accents |
 | `src/Synth.h` | The synth, the sample player and the effects of one track |
 | `src/Song.h` | Up to 16 tracks played together: mute/solo, count-in, metronome, master, mixdown |
 | `src/SongFile.h`, `src/Presets.h` | Songs (`.lmsong`) and presets: JSON, checked before it is used |
-| `src/Patterns.h`, `src/Notes.h`, `src/Steps.h` | Patterns and playlist, note editing, step grid |
+| `src/Patterns.h`, `src/Notes.h`, `src/Grid.h` | Patterns and playlist, note editing, the grid of the Note tab |
 | `src/Recording.h` | Takes, audio clips, MIDI files, WAV export |
 | `src/Autotune.h` | Finds the pitch of a voice (YIN) and moves it (TD-PSOLA) |
 | `src/Separate.h`, `tools/separa.py` | Split: runs the separation models in a separate Python program |
@@ -28,7 +29,7 @@ For anyone who wants to change the code. To use the app, the [README](../README.
 5. **Measure.** A change to the sound comes with a test in `tests/RenderTest.cpp` that fails without it.
 6. **Song files stay compatible.** New fields are optional and checked when read.
 
-Signal path of a track: oscillators or samples → envelope → filter → effects → drive, volume, pan. The tracks are then summed, scaled by *Master* and passed through a safety clip.
+Signal path of a track: oscillators or samples → envelope → filter → effects → drive, volume, pan. The tracks are then summed, scaled by the master volume and passed through a safety clip.
 
 A comment starting with `shortcut:` marks a known limit and says when to lift it.
 
