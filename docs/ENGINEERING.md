@@ -17,6 +17,7 @@ For anyone who wants to change the code. To use the app, the [README](../README.
 | `src/Separate.h`, `tools/separa.py` | Split: runs the separation models in a separate Python program |
 | `src/Preview.h` | Plays one element in the Split tab |
 | `src/Sfz.h`, `src/Library.h` | `.sfz` instruments and the free ones to download |
+| `tools/instruments.py` | Computes the `cassa`, `buio` and `pista` instrument packs |
 | `src/MidiQueue.h`, `src/MidiMap.h` | MIDI input to the audio thread, MIDI Learn |
 | `tests/RenderTest.cpp` | Tests of the real engine, without audio hardware |
 

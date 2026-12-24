@@ -270,6 +270,14 @@ How the code is organised, and the rules for changing the sound, are in [docs/EN
 
 ## 🎹 Sample libraries
 
+**Three packs made for this app**, computed from formulas, with no recordings inside. From the source code, with Python, numpy and scipy, run `python tools/instruments.py` (a minute or two, about 85 MB): they land in your library folder and appear under **Strumento** and **Libreria suoni**.
+
+| Pack | What's in it |
+|---|---|
+| `cassa` | Four-on-the-floor pop: drum kit, bass, wide synth, lead, pluck, a sung "ah" |
+| `buio` | Dark hip hop: a dry drum kit and a growl for low riffs |
+| `pista` | Racing hip hop: an engine that plays notes, a harder kick and snare, the noises of a circuit (made for 104, 110 and 107 BPM) |
+
 Recommended free sets: **Salamander Grand Piano V3** (CC BY 3.0) and **Salamander Drumkit** (CC BY-SA 3.0) by Alexander Holm. Load their `.sfz` with *Carica strumento* or put them in the library folder. Credit the author if you publish music made with them.
 
 ## 📜 License
