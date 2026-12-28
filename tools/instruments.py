@@ -1,4 +1,4 @@
-"""Three packs of instruments computed from formulas: no recordings, no samples, nothing to download.
+"""Seven packs of instruments computed from formulas: no recordings, no samples, nothing to download.
 
     python tools/instruments.py                 builds them all
     python tools/instruments.py cassa pista     only these
@@ -7,6 +7,11 @@ cassa   four-on-the-floor pop: drum kit, bass, wide synth, lead, pluck, a sung "
 buio    dark hip hop: dry drum kit, a growl for low riffs
 pista   racing hip hop: an engine that plays notes, a harder kick and snare, the noises of a circuit
         (starter, gears, limiter, cars going by, brakes, wheel gun, starting lights, crowd)
+phonk   drift phonk: a short clean kick, a far clap, a long bass
+flusso  deep house: a soft kit with a finger snap, a bass and a lead that slide, dark chords
+caraibi Caribbean: congas, clave, shaker and guiro, steel pan, nylon guitar, trumpets, trombones
+bisca   half-time trap: two drum kits, two 808s that slide, electric piano, muted trumpet, clarinet, pipe organ,
+        distorted power chords, plucked strings
 
 They go in the app's library folder as .sfz: Strumento > the pack's name, or Carica strumento. Needs numpy and scipy.
 """
@@ -16,7 +21,7 @@ import sys
 import wave
 
 import numpy as np
-from scipy.signal import butter, resample_poly, sosfilt
+from scipy.signal import butter, fftconvolve, resample_poly, sosfilt
 
 SR = 48000
 tau = 2 * np.pi
@@ -96,6 +101,66 @@ def write(name, sfz):
     print(f"{OUT.name}/{name}")
 
 
+# ---------------------------------------------------------------- strings that are plucked, pipes that are blown
+
+
+def band(x, lo, hi):
+    return sosfilt(butter(2, [lo, min(hi, 22000)], "band", fs=SR, output="sos"), x)
+
+
+def body(modes, tail=0.12, seed=1):
+    """Impulse response of a wooden box: the direct sound plus its resonances (Hz, level)."""
+    t, rng = secs(tail), np.random.default_rng(seed)
+    ir = sum(g * np.exp(-t * f / 9) * np.sin(tau * f * t + rng.uniform(0, 1)) for f, g in modes) * 0.02
+    ir[0] += 1
+    return ir
+
+
+def pluck(n, rng, strings, pos, slope, loss, dur, box, pick):
+    """Plucked metal strings: each partial starts at the level the pluck point gives it and dies at its own speed."""
+    t, y, f0 = secs(dur), 0, hz(n)
+    pos *= rng.uniform(0.9, 1.1)
+    for semi, cents, amp in strings:
+        f = f0 * 2 ** ((semi + (cents + rng.uniform(-0.6, 0.6)) / 100) / 12)
+        for k in range(1, 60):
+            fk = k * f * np.sqrt(1 + 6e-5 * k * k)
+            if fk > 17000:
+                break
+            d = loss * (f0 / 440) ** 0.5 + 0.16 * (fk / 1000) ** 1.7
+            y = y + amp * np.sin(np.pi * k * pos) / k ** slope * (0.75 * np.exp(-d * t) + 0.25 * np.exp(-0.3 * d * t)) * np.sin(tau * fk * t)
+    y = y + pick * band(rng.standard_normal(len(t)), 1800, 9000) * np.exp(-t / 0.004)
+    return fftconvolve(y, box)[:len(t)] * np.clip((dur - t) / 0.08, 0, 1)
+
+
+def hiss(t, rng, lo, hi):
+    """Noise that repeats every LOOP seconds."""
+    m = int(LOOP * SR)
+    freq = np.fft.rfftfreq(m, 1 / SR)
+    s = np.where((freq > lo) & (freq < hi), np.exp(1j * rng.uniform(0, tau, len(freq))), 0)
+    x = np.fft.irfft(s, m)
+    return np.resize(x / np.std(x), len(t))
+
+
+def wind(n, rng, spectrum, attack, late, cents, rate, scoop, air):
+    """A blown pipe. spectrum(k, Hz) -> level of harmonic k; late: how much later each higher one arrives."""
+    t, f, rate = secs(START + LOOP), per(hz(n)), per(rate)
+    depth = (2 ** (cents / 1200) - 1) * np.clip((t - 0.25) / 0.5, 0, 1)
+    p = tau * f * (t - scoop * 0.03 * (1 - np.exp(-t / 0.03))) + f * depth / rate * np.sin(tau * rate * t)
+    y = 0
+    for k in range(1, 40):
+        if k * f > 13000:
+            break
+        y = y + spectrum(k, k * f) * ramp(t, attack * (1 + late * (k - 1))) * np.sin(k * p + 0.3 * k * k)
+    y = y / np.std(y[SR:])
+    lo, hi, level, puff = air
+    noise = hiss(t, rng, max(lo, f * 0.8), hi) * (level + puff * np.exp(-t / 0.025)) * ramp(t, 0.008)
+    return (y * (1 + 4 * depth * np.sin(tau * rate * t)) + noise) * drift(t, rng, 0.035)
+
+
+def peak(f, centre, octaves):
+    return np.exp(-(np.log2(f / centre) / octaves) ** 2)
+
+
 # ---------------------------------------------------------------- drums: kick, snare and hat are functions of a few numbers
 
 
@@ -168,7 +233,7 @@ def reverse(rng):  # a cymbal breathed in
 
 
 KEYS = {"kick": 36, "rim": 37, "snare": 38, "hat": 42, "open": 46, "impact": 49, "riser": 51, "reverse": 53,
-        "tom_lo": 43, "tom_mid": 45, "tom_hi": 47, "ride": 52, "crash": 55}
+        "snap": 39, "tom_lo": 43, "tom_mid": 45, "tom_hi": 47, "ride": 52, "crash": 55}
 
 # ---------------------------------------------------------------- cassa
 
@@ -504,8 +569,322 @@ def pista():
         write(f"circuito-{i}", sfz)
 
 
+# ---------------------------------------------------------------- phonk
+
+
+def short_kick(rng):
+    """A clean falling sine that leaves room: silent after a quarter of a second."""
+    t = secs(0.34)
+    y = np.sin(tau * np.cumsum(47 + 150 * np.exp(-t / 0.028) + 500 * np.exp(-t / 0.005)) / SR) * np.where(t < 0.09, 1, np.exp(-(np.maximum(0, t - 0.09) / 0.075) ** 1.4))
+    return (np.tanh(1.5 * y) + 0.10 * noise(len(t), rng, 1200, 4500) * np.exp(-t / 0.004)) * np.clip((0.34 - t) / 0.03, 0, 1)
+
+
+def far_clap(rng):  # far away
+    return sosfilt(butter(2, 5000, fs=SR, output="sos"), snare(CLAP, rng))
+
+
+def long_bass(n, rng):
+    """No distortion; the upper harmonics swell and sink once a second."""
+    t, f = secs(START + LOOP), per(hz(n))
+    p = tau * f * (t - 0.02 * 0.25 * (1 - np.exp(-t / 0.02)))
+    y = sum(10 ** (d / 20) * np.sin(k * p + 0.7 * k) * (1 if k < 3 else 1 + 0.4 * np.sin(tau * t + k)) for k, d in enumerate((0, -8, -8, -14, -16, -24, -30), 1))
+    return y * ramp(t, 0.006)
+
+
+def phonk():
+    write("basso-pulito", instrument("basso-pulito", [(1, 127, long_bass, 0)], 26, 38, 1, 0.04, veltrack=40))
+    kit = ["// batteria: made by tools/instruments.py", "<global> loop_mode=one_shot"]
+    for name, sound in (("kick", short_kick), ("clap", far_clap)):
+        key = 36 if name == "kick" else 38
+        save(f"batteria/{name}.wav", sound(np.random.default_rng(key)))
+        kit.append(f"<region> sample=batteria/{name}.wav key={key}")
+    write("batteria", kit)
+
+
+# ---------------------------------------------------------------- flusso
+
+# semitones a note slides from: one recording each, chosen with velocity 100, 101... in this order (1-100: no slide)
+BASS_SLIDES, LEAD_SLIDES = (0, -7, -4, -3, -2, -1, 1, 2, 3, 4), (0, -3, -2, 1, 2, 3, 4, 7)
+
+
+def glide(f, slide, t, time):
+    """Turns made by a note that comes from `slide` semitones away; it has arrived well before the loop."""
+    return f * t + np.cumsum(f * (2 ** (slide * (1 - ramp(t - 0.01, time)) / 12) - 1)) / SR
+
+
+def sliding_bass(slide):
+    def play(n, rng):
+        t = secs(START + LOOP)
+        turns = glide(per(hz(n)), slide, t, 0.07)
+        return np.tanh(0.5 * sum(10 ** (d / 20) * np.sin(tau * k * turns + 0.8 * k) for k, d in enumerate((0, 4, -5, -18, -29, -40), 1))) * ramp(t, 0.007)
+    return play
+
+
+def solista(slide):
+    """Between a flute and a muted synth: two harmonics that count, a vibrato that comes late."""
+    def play(n, rng):
+        t, y = secs(START + LOOP), 0
+        shake = 0.0007 * ramp(t - 0.25, 0.4) * np.sin(tau * 5 * t)  # seconds; five turns a second fit the loop
+        for side in (-1, 1):
+            turns = glide(per(hz(n) * 2 ** (side * 2 / 1200)), slide, t + shake * 220 / hz(n), 0.06)
+            y = y + stereo(sum(10 ** (d / 20) * np.sin(tau * k * turns + rng.uniform(0, tau)) for k, d in enumerate((0, -6, -16, -32), 1)), 0.5 * side)
+        breath = noise(len(t), rng, 500, 2500) * np.exp(-t / 0.03) * 0.12
+        return (y + breath) * ramp(t, 0.018)
+    return play
+
+
+def accordi(n, rng):
+    """Dark saws, wide, with a slower swell in the upper harmonics."""
+    return saws(n, rng, 6, 9, 550) * ramp(secs(START + LOOP), 0.02)
+
+
+def round_kick(rng):
+    """Falls from 350 to 46 Hz, stays level for a tenth of a second and shuts at once."""
+    t = secs(0.24)
+    turns = np.cumsum(46 + 170 * np.exp(-t / 0.024) + 130 * np.exp(-t / 0.004)) / SR
+    y = np.tanh(1.3 * np.sin(tau * turns)) * (1 - 2.5 * t) * np.clip((0.15 - t) / 0.035, 0, 1) ** 1.5 * ramp(t, 0.0015)
+    return y + 0.02 * noise(len(t), rng, 700, 3000) * np.exp(-t / 0.006)
+
+
+def soft_clap(rng):
+    t = secs(0.3)
+    body = noise(len(t), rng, 650, 1500) + 0.45 * noise(len(t), rng, 1500, 6000)
+    return (body * (0.5 * np.exp(-t / 0.008) + (t > 0.011) * np.exp(-(t - 0.011) / 0.036)) + 0.5 * np.sin(tau * 215 * t) * np.exp(-t / 0.03)) * ramp(t, 0.001)
+
+
+def snap(rng):
+    """Fingers: they rub for a moment, then the middle one strikes the palm, whose hollow rings around 900 Hz."""
+    t, f = secs(0.2), 900 * rng.uniform(0.96, 1.05)
+    hit, rub = np.maximum(0, t - 0.006), 0.12 * noise(len(t), rng, 2500, 8000) * ramp(t, 0.005) * (t < 0.006)
+    hollow = noise(len(t), rng, 0.65 * f, 1.5 * f) * np.exp(-hit / 0.032) + 0.25 * np.sin(tau * f * hit) * np.exp(-hit / 0.012)
+    skin = 0.5 * noise(len(t), rng, 1400, 4500) * np.exp(-hit / 0.026) + 0.13 * noise(len(t), rng, 4500, 11000) * np.exp(-hit / 0.012)
+    return rub + (hollow + skin) * (t >= 0.006) * np.clip((0.2 - t) / 0.03, 0, 1)
+
+
+def soft_hat(length):
+    def play(rng):
+        t = secs(0.25)
+        return sosfilt(butter(1, 7000, fs=SR, output="sos"), noise(len(t), rng, 2700, 12000)) * np.exp(-t / length) * ramp(t, 0.002) * np.clip((0.25 - t) / 0.03, 0, 1)
+    return play
+
+
+def kit_of(name, keys, sounds):
+    """A drum kit: sounds is [(name, takes, sound)]; the takes are played in turn."""
+    sfz = [f"// {name}: made by tools/instruments.py", "<global> loop_mode=one_shot"]
+    for hit, takes, sound in sounds:
+        for k in range(takes):
+            save(f"{name}/{hit}-{k}.wav", sound(np.random.default_rng([keys[hit], k])))
+            sfz.append(f"<region> sample={name}/{hit}-{k}.wav key={keys[hit]} seq_length={takes} seq_position={k + 1}")
+    write(name, sfz)
+
+
+def flusso():
+    kit_of("batteria", {**KEYS, "clap": 38}, (("kick", 1, round_kick), ("clap", 3, soft_clap), ("snap", 5, snap), ("hat", 5, soft_hat(0.014)), ("open", 4, soft_hat(0.032))))
+    for file, slides, sound, lo, hi, step, release in (("basso", BASS_SLIDES, sliding_bass, 29, 44, 2, 0.03), ("solista", LEAD_SLIDES, solista, 53, 80, 3, 0.14)):
+        write(file, instrument(file, [(1 if i == 0 else 100 + i, 100 + i, sound(s), 0) for i, s in enumerate(slides)], lo, hi, step, release, veltrack=0))
+    write("accordi", instrument("accordi", [(1, 127, accordi, 0)], 52, 67, 3, 0.3, veltrack=60))
+
+
+# ---------------------------------------------------------------- caraibi
+
+PERCUSSION = {"clave": 75, "shaker": 70, "slap": 62, "open": 63, "low": 64, "ghost": 61, "guiro_long": 74, "guiro": 73}
+HARP = body([(105, 1.6), (190, 2.0), (300, 1.8), (470, 1.4), (760, 0.9), (1200, 0.5)], tail=0.25, seed=31)
+
+
+def steel(n, rng):
+    """A steel pan: the octave and the twelfth are hammered into the same note and wake up just after the stroke."""
+    t, y, f = secs(1.8), 0, hz(n)
+    slow = (440 / f) ** 0.4
+    for k, db, wake, dies in ((1, 0, 0.002, 0.5), (2, -4, 0.014, 0.36), (3, -13, 0.02, 0.2), (4, -15, 0.012, 0.16), (5.03, -25, 0.006, 0.08), (6.1, -27, 0.004, 0.06)):
+        for side in (-1, 1):
+            x = np.sin(tau * k * f * (1 + side * 0.0007 * k ** 0.5) * t + rng.uniform(0, tau)) * ramp(t, wake) * np.exp(-t / (dies * slow))
+            y = y + stereo(10 ** (db / 20) * x, side * 0.35 * min(k, 2) / 2)
+    return (y + 0.05 * noise(len(t), rng, 800, 3500) * np.exp(-t / 0.008)) * np.clip((1.8 - t) / 0.2, 0, 1)
+
+
+def conga(f, ring, skin):
+    """f: the open tone; ring: how long it lasts (s); skin: how much of the hand is heard."""
+    def play(rng):
+        t = secs(0.5)
+        bend = tau * np.cumsum(f * (1 + 0.06 * np.exp(-t / 0.02))) / SR
+        y = np.sin(bend) * np.exp(-t / ring) + 0.35 * np.sin(1.59 * bend + 1) * np.exp(-t / (ring * 0.4)) + 0.2 * np.sin(2.3 * bend) * np.exp(-t / (ring * 0.25))
+        return (y + skin * noise(len(t), rng, 900, 4500) * np.exp(-t / 0.012)) * ramp(t, 0.0015) * np.clip((0.5 - t) / 0.05, 0, 1)
+    return play
+
+
+def clave(rng):
+    t = secs(0.15)
+    return (np.sin(tau * 2350 * t) + 0.25 * np.sin(tau * 5100 * t)) * np.exp(-t / 0.018) * ramp(t, 0.0008)
+
+
+def shaker(rng):
+    """Seeds that slide first and then land."""
+    t = secs(0.14)
+    return noise(len(t), rng, 3500, 10000) * (0.5 * ramp(t, 0.03) * (t < 0.03) + (t >= 0.03) * np.exp(-(t - 0.03) / 0.02))
+
+
+def guiro(length, ridges):
+    """A stick along the ridges of a gourd: a row of small clicks that gets faster."""
+    def play(rng):
+        t = secs(length + 0.04)
+        at = length * (np.arange(ridges) / ridges) ** 0.85 + rng.uniform(0, 0.0015, ridges)
+        clicks = sum(rng.uniform(0.6, 1) * (t >= a) * np.exp(-np.maximum(0, t - a) / 0.003) for a in at)
+        return noise(len(t), rng, 1500, 5500) * clicks * ramp(t, length * 0.4)
+    return play
+
+
+def nylon(n, rng):
+    """A nylon guitar. Rounder than this it is almost one pure tone, and a pure tone that dies is a bell."""
+    a, b = (pluck(n, rng, [(0, c, 1)], 0.16, 0.9, 2.6, 1.8, HARP, 0.14) for c in (-1.5, 1.5))
+    return stereo(a, -0.3) + stereo(b, 0.3)
+
+
+def horns(low):
+    """Three players who never agree. The sound opens as they blow: the upper harmonics come after the lower ones."""
+    def play(n, rng):
+        t, y = secs(START + LOOP), 0
+        open_ = (600 if low else 900) + (900 if low else 1500) * ramp(t - 0.01, 0.06) * (0.6 + 0.4 * np.exp(-t / 0.18))
+        for side in (-1, 0, 1):
+            f, start = per(hz(n) * 2 ** (side * 6 / 1200)), rng.uniform(0, 0.012)
+            scoop = np.cumsum(-0.03 * f * np.exp(-t / 0.03)) / SR
+            shake = 0.0005 * ramp(t - 0.3, 0.4) * np.sin(tau * 5 * t + side) * 440 / f
+            y = y + stereo(sum(k ** -0.6 * np.exp(-k * f / open_) * np.sin(tau * k * (f * (t + shake) + scoop) + rng.uniform(0, tau)) for k in range(1, int(9000 / f) + 1)) * ramp(t - start, 0.025), 0.6 * side)
+        return y
+    return play
+
+
+def caraibi():
+    kit_of("percussioni", PERCUSSION, (("clave", 2, clave), ("shaker", 6, shaker), ("slap", 4, conga(330, 0.03, 0.9)), ("open", 4, conga(222, 0.13, 0.25)), ("low", 4, conga(166, 0.17, 0.2)),
+                                       ("ghost", 5, conga(200, 0.025, 0.35)), ("guiro_long", 3, guiro(0.2, 22)), ("guiro", 4, guiro(0.06, 8))))
+    write("steel-drum", instrument("steel-drum", [(1, 127, steel, 0)], 60, 88, 2, 0.35, takes=2, veltrack=70, loop=False))
+    write("chitarra", instrument("chitarra", [(1, 127, nylon, 0)], 50, 84, 2, 0.12, takes=2, veltrack=70, loop=False))
+    write("trombe", instrument("trombe", [(1, 127, horns(False), 0)], 55, 82, 3, 0.07, veltrack=60))
+    write("tromboni", instrument("tromboni", [(1, 127, horns(True), 0)], 43, 76, 3, 0.07, veltrack=60))
+
+
+# ---------------------------------------------------------------- bisca: "tondo" is round, "duro" is hard
+
+# the numbers of kick, snare and hat
+KICKS = {"tondo": [47.7, 176.2, 0.0218, 920, 0.0052, 0.0214, 0.0457, 13.2, -26, 0.0124], "duro": [43.3, 224.2, 0.0162, 890, 0.0017, 0.0251, 0.0634, 9.9, -14.9, 0.0195]}
+SNARES = {"tondo": [957, 0.0369, 1.827, 314.5, -31, 1034, 1.595, -6.4, 0.0041, 0.0359, 0.0801, 6.85], "duro": [774, 0.0066, 2.18, 275, -6.3, 963, 1.59, -7.9, 0.0085, 0.0399, 0.0978, 4.8]}
+BISCA_HAT = [310.5, 8302, 0.3645, 0.0182, 0.0976, -29.8, -6.8]
+BASSES = {"tondo": (3, 0.12, 900, 2.2), "duro": (6.5, 0.5, 1300, 2.6)}  # drive, lean, dark, decay of b808
+SLIDES = (-12, -7, -5, 5, 7, 12)  # semitones an 808 slides from, chosen with velocity 101-106
+VIOLA = body([(230, 1.6), (290, 1.8), (460, 2.0), (570, 1.8), (1050, 1.2), (2300, 1.0)], seed=12)
+
+
+def rhodes(drive):
+    """A tine in front of a pickup: the harder it swings the more it barks, and the bark dies before the note does."""
+    def play(n, rng):
+        t, f, y = secs(4), hz(n), 0
+        ring = np.exp(-t / (1.5 * (60 / n) ** 2))
+        for side in (-1, 1):
+            x = np.sin(tau * f * (1 + side * 0.0006) * t)
+            bark = np.tanh(drive * ring * x + 0.55) - np.tanh(0.55)
+            tine = 0.05 * np.sin(tau * 6.3 * f * t) * np.exp(-t / 0.025)
+            y = y + stereo(bark + tine, 0.5 * side) * (1 + 0.16 * side * np.sin(tau * 4.6 * t))
+        thump = 0.12 * noise(len(t), rng, 150, 900) * np.exp(-t / 0.008)
+        return sosfilt(butter(2, 14, "high", fs=SR, output="sos"), y + thump) * ramp(t, 0.002) * np.clip((4 - t) / 0.4, 0, 1)
+    return play
+
+
+def sordina(n, rng):
+    """A trumpet with a metal mute: thin below, all in one nasal peak, close to the microphone."""
+    return wind(n, rng, lambda k, f: k ** -0.25 * (0.16 + peak(f, 1500, 0.5) + 0.5 * peak(f, 750, 0.5)) / (1 + (f / 5500) ** 4), 0.022, 0.03, 13, 5, 0.05, (1200, 5000, 0.02, 0.12))
+
+
+def clarinetto(n, rng):
+    """A closed pipe: the even harmonics are missing below, and come back above."""
+    return wind(n, rng, lambda k, f: (1 if k % 2 else min(0.6, 0.05 * k)) * k ** -0.75 * (0.6 + 0.7 * peak(f, 1400, 0.7)) / (1 + (f / 5000) ** 4), 0.03, 0.02, 7, 4.5, 0.02, (900, 4000, 0.012, 0.08))
+
+
+def canne(n, rng):
+    """A church organ: six rows of pipes on one key, each a little out with the others, and the spit of the air as they speak."""
+    t, y = secs(START + LOOP), 0
+    for ratio, db, pan in ((0.5, -7, 0), (1, 0, -0.5), (1.003, -2, 0.5), (2, -3, 0.6), (3, -10, -0.7), (4, -8, 0.3)):
+        f = per(hz(n) * ratio)
+        pipe = sum(a * np.sin(tau * k * f * t + rng.uniform(0, tau)) for k, a in ((1, 1), (2, 0.35), (3, 0.22), (4, 0.1), (5, 0.06)) if k * f < 9000)
+        y = y + stereo(10 ** (db / 20) * pipe * ramp(t - rng.uniform(0, 0.012), 0.03), pan)
+    return y + 0.25 * hiss(t, rng, 1000, 5000) * np.exp(-t / 0.03) * ramp(t, 0.005)
+
+
+def muro(n, rng):
+    """Root, fifth and octave through a valve amplifier, played twice: once per ear."""
+    def take(cents):
+        t = secs(3)
+        y = pluck(n, rng, [(0, cents, 1), (7, -cents, 0.8), (12, cents, 0.6)], 0.11, 0.8, 1.1, 3, np.array([1.0]), 0.3)
+        y = sosfilt(butter(1, 140, "high", fs=SR, output="sos"), y / np.abs(y).max())
+        y = np.tanh(3 * np.tanh(9 * y) + 0.3)
+        y = sosfilt(butter(4, 4300, fs=SR, output="sos"), sosfilt(butter(2, 95, "high", fs=SR, output="sos"), y))  # the loudspeaker
+        return y + 0.7 * sosfilt(butter(1, [1500, 3000], "band", fs=SR, output="sos"), y) - 0.35 * sosfilt(butter(1, [350, 650], "band", fs=SR, output="sos"), y)
+    return stereo(take(3), -0.9) + stereo(take(-4), 0.9)
+
+
+def pizzicati(n, rng):
+    """Five players who pluck almost together, with the flesh of the finger; the note is gone at once."""
+    y = np.zeros((2, int(0.9 * SR)))
+    for pan in (-0.8, -0.4, 0, 0.4, 0.8):
+        x = pluck(n, rng, [(0, rng.normal(0, 5), 1)], 0.23, 1.0, 5.5, 0.85, VIOLA, 0.3)
+        at = int(rng.uniform(0, 0.011) * SR)
+        y[:, at:at + len(x)] += stereo(x, pan)
+    return y
+
+
+def rullante(kind):
+    """snare() with less noise above 8 kHz and a little more body."""
+    def play(rng):
+        y = snare([v * rng.uniform(0.985, 1.015) for v in SNARES[kind]], rng)
+        return sosfilt(butter(2, 8000, fs=SR, output="sos"), y) + 0.5 * sosfilt(butter(1, [900, 2600], "band", fs=SR, output="sos"), y)
+    return play
+
+
+def b808(n, rng, p, slide=0, dur=3.2):
+    """A long sine pushed into saturation. slide: it starts that many semitones away and arrives in a tenth of a second."""
+    drive, lean, dark, decay = p
+    t = secs(dur)
+    cents = slide * (1 - ramp(t - 0.01, 0.11)) + 7 * np.exp(-t / 0.018) * (slide == 0)  # struck: a quick fall from above
+    s = np.sin(tau * np.cumsum(hz(n) * 2 ** (cents / 12)) / SR) * np.exp(-t / decay)
+    y = np.tanh(10 ** (drive / 20) * s + lean) - np.tanh(lean)
+    y = sosfilt(butter(2, dark, fs=SR, output="sos"), y)
+    y = sosfilt(butter(2, 14, "high", fs=SR, output="sos"), y)  # the lean pushes the wave to one side: without this it eats the headroom and clicks when choked
+    return y * ramp(t, 0.003) * np.clip((dur - t) / 0.2, 0, 1)
+
+
+def kit_bisca(kind):
+    kit = {"kick": (1, lambda r: kick(KICKS[kind], r)), "snare": (4, rullante(kind)), "hat": (6, lambda r: hat(BISCA_HAT, r)),
+           "open": (3, lambda r: open_hat(BISCA_HAT, r)), "snap": (5, snap), "rim": (2, rim), "impact": (1, impact), "riser": (1, riser), "reverse": (1, reverse)}
+    sfz = [f"// batteria-{kind}: made by tools/instruments.py", "<global> loop_mode=one_shot"]
+    for name, (takes, sound) in kit.items():
+        for k in range(takes):
+            save(f"batteria-{kind}/{name}-{k}.wav", sound(np.random.default_rng([KEYS[name], k])))
+            sfz.append(f"<region> sample=batteria-{kind}/{name}-{k}.wav key={KEYS[name]} seq_length={takes} seq_position={k + 1}" + (" group=1 off_by=1" if name in ("hat", "open") else ""))
+    write(f"batteria-{kind}", sfz)
+
+
+def otto(kind):
+    """One voice: every note ends the one before. Velocity 1-100 struck, 101-106 slides in."""
+    sfz = [f"// 808-{kind}: made by tools/instruments.py", "<global> ampeg_release=0.05 group=1 off_by=1"]
+    for n in range(24, 52, 3):
+        for k, slide in enumerate((0, *SLIDES)):
+            save(f"808-{kind}/{n}-{k}.wav", b808(n, None, BASSES[kind], slide))
+            lo, hi = (1, 100) if k == 0 else (100 + k, 100 + k if k < 6 else 127)
+            sfz.append(f"<region> sample=808-{kind}/{n}-{k}.wav pitch_keycenter={n} lokey={n - 1} hikey={n + 1} lovel={lo} hivel={hi}")
+    write(f"808-{kind}", sfz)
+
+
+def bisca():
+    for name, layers, lo, hi, release, takes, loop in (
+            ("rhodes", [(1, 84, rhodes(0.9), 0), (85, 127, rhodes(2.0), -2)], 45, 81, 0.12, 1, False), ("sordina", [(1, 127, sordina, 0)], 54, 90, 0.07, 1, True),
+            ("clarinetto", [(1, 127, clarinetto, 0)], 48, 87, 0.06, 1, True), ("canne", [(1, 127, canne, 0)], 36, 84, 0.12, 1, True),
+            ("muro", [(1, 127, muro, 0)], 32, 50, 0.04, 2, False), ("pizzicati", [(1, 127, pizzicati, 0)], 43, 88, 0.3, 3, False)):
+        write(name, instrument(name, layers, lo, hi, 3, release, takes=takes, loop=loop, veltrack=65))
+    for kind in ("tondo", "duro"):
+        kit_bisca(kind)
+        otto(kind)
+
+
 if __name__ == "__main__":
-    packs = {f.__name__: f for f in (cassa, buio, pista)}
+    packs = {f.__name__: f for f in (cassa, buio, pista, phonk, flusso, caraibi, bisca)}
     chosen = sys.argv[1:] or list(packs)
     if unknown := [name for name in chosen if name not in packs]:
         sys.exit(f"No pack called {', '.join(unknown)}. There are: {', '.join(packs)}")

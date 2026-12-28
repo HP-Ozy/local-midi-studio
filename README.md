@@ -270,13 +270,17 @@ How the code is organised, and the rules for changing the sound, are in [docs/EN
 
 ## 🎹 Sample libraries
 
-**Three packs made for this app**, computed from formulas, with no recordings inside. From the source code, with Python, numpy and scipy, run `python tools/instruments.py` (a minute or two, about 85 MB): they land in your library folder and appear under **Strumento** and **Libreria suoni**.
+**Seven packs made for this app**, computed from formulas, with no recordings inside. From the source code, with Python, numpy and scipy, run `python tools/instruments.py` (a few minutes, about 320 MB; add the names of the packs to build only those, e.g. `python tools/instruments.py bisca`): they land in your library folder and appear under **Strumento** and **Libreria suoni**.
 
 | Pack | What's in it |
 |---|---|
 | `cassa` | Four-on-the-floor pop: drum kit, bass, wide synth, lead, pluck, a sung "ah" |
 | `buio` | Dark hip hop: a dry drum kit and a growl for low riffs |
 | `pista` | Racing hip hop: an engine that plays notes, a harder kick and snare, the noises of a circuit (made for 104, 110 and 107 BPM) |
+| `phonk` | Drift phonk: a short clean kick, a far clap, a long bass |
+| `flusso` | Deep house: a soft drum kit with a finger snap, a bass and a lead that slide, dark chords |
+| `caraibi` | Caribbean: congas, clave, shaker and guiro, steel pan, nylon guitar, trumpets, trombones |
+| `bisca` | Half-time trap: two drum kits, two 808s that slide, electric piano, muted trumpet, clarinet, pipe organ, distorted power chords, plucked strings |
 
 Recommended free sets: **Salamander Grand Piano V3** (CC BY 3.0) and **Salamander Drumkit** (CC BY-SA 3.0) by Alexander Holm. Load their `.sfz` with *Carica strumento* or put them in the library folder. Credit the author if you publish music made with them.
 
