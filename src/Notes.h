@@ -1,4 +1,6 @@
 #pragma once
+#include <any>
+#include <functional>
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <vector>
 #include <cmath>
@@ -82,7 +84,7 @@ inline void fold (std::vector<Note>& notes, double len)
 struct History
 {
     static constexpr size_t maxSteps = 50; // shortcut: oldest steps dropped; MIDI clips are small, raise freely
-    struct Step { int track; juce::MidiMessageSequence clip; };
+    struct Step { int track; juce::MidiMessageSequence clip; std::any mixer {}; }; // mixer: a step of the effects instead (Song::Mixer)
 
     void changed (int track, const juce::MidiMessageSequence& before)
     {
@@ -90,6 +92,13 @@ struct History
         if (undos.size() > maxSteps) undos.erase (undos.begin());
         redos.clear();
     }
+    void changed (std::any mixerBefore)
+    {
+        undos.push_back ({ 0, {}, std::move (mixerBefore) });
+        if (undos.size() > maxSteps) undos.erase (undos.begin());
+        redos.clear();
+    }
+    std::function<std::any()> mixer; // the effects as they are now
     template <typename Current> bool undo (Current current, Step& out) { return swap (undos, redos, current, out); }
     template <typename Current> bool redo (Current current, Step& out) { return swap (redos, undos, current, out); }
     void clear() { undos.clear(); redos.clear(); }
@@ -97,12 +106,13 @@ struct History
     std::vector<Step> undos, redos;
 
 private:
-    template <typename Current> static bool swap (std::vector<Step>& from, std::vector<Step>& to, Current current, Step& out)
+    template <typename Current> bool swap (std::vector<Step>& from, std::vector<Step>& to, Current current, Step& out)
     {
         if (from.empty()) return false;
         out = std::move (from.back());
         from.pop_back();
-        to.push_back ({ out.track, current (out.track) });
+        if (out.mixer.has_value()) to.push_back ({ 0, {}, mixer() });
+        else to.push_back ({ out.track, current (out.track) });
         return true;
     }
 };

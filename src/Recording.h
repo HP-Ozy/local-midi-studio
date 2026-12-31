@@ -279,13 +279,13 @@ inline juce::AudioBuffer<float> readAudioFile (const juce::File& f, double rate,
     return out;
 }
 
-inline bool writeWav (const juce::AudioBuffer<float>& audio, double sampleRate, const juce::File& file)
+inline bool writeWav (const juce::AudioBuffer<float>& audio, double sampleRate, const juce::File& file, int bits = 24) // 32: float
 {
     file.deleteFile();
     std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
     if (stream == nullptr) return false;
     juce::WavAudioFormat wav;
-    std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), sampleRate, (unsigned int) audio.getNumChannels(), 24, {}, 0));
+    std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), sampleRate, (unsigned int) audio.getNumChannels(), bits, {}, 0));
     if (writer == nullptr) return false;
     stream.release(); // the writer owns it now
     return writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples());

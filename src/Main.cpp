@@ -14,6 +14,7 @@
 #include "Notes.h"
 #include "Patterns.h"
 #include "Look.h"
+#include "FxView.h"
 
 class MainComponent : public juce::AudioAppComponent,
                       private juce::MidiInputCallback,
@@ -123,12 +124,13 @@ public:
         micButton.onClick = [this] { openSettings(); };
 
         // Tabs, tempo, bars
-        for (auto [b, v] : { std::pair<juce::Button*, int> { &tracksTab, 0 }, { &playlistTab, 3 }, { &editNotesButton, 1 }, { &voiceTab, 5 }, { &splitTab, 4 } })
+        for (auto [b, v] : { std::pair<juce::Button*, int> { &tracksTab, 0 }, { &playlistTab, 3 }, { &editNotesButton, 1 }, { &voiceTab, 5 }, { &fxTab, 6 }, { &splitTab, 4 } })
         { Ui::style (*b, "tab"); b->onClick = [this, v = v] { showView (v); }; }
         tracksTab.setTooltip ("Le tracce nel tempo: scegli, silenzia, trascina file audio");
         playlistTab.setTooltip ("Pattern disposti lungo il brano: clicca per metterne uno, trascina per spostarlo, tasto destro per duplicare o eliminare");
         editNotesButton.setTooltip ("Le note della traccia selezionata");
         voiceTab.setTooltip ("Registra la voce, correggi l'intonazione e cambia le note cantate");
+        fxTab.setTooltip ("Gli effetti di ogni traccia, dei gruppi e di tutto il brano: intonazione, equalizzatori, compressore, nastro, eccitatore, riverbero, eco");
         splitTab.setTooltip ("Divide una canzone finita nei suoi elementi: basso, chitarra, piano, voce, ogni tamburo e piatto");
         bpmSlider.setValue (juce::roundToInt (song.bpm.load()), juce::dontSendNotification);
         bpmSlider.onValueChange = [this] { setTempo (bpmSlider.getValue()); };
@@ -156,6 +158,18 @@ public:
         songView.onRegionEdit = [this] (int track, int region, int what, double at) { return editRegion (track, region, what, at); };
         songView.onWrite = [this] (int i) { selectTrack (i); showView (1); };
         songView.onExample = [this] { openExample(); };
+        history.mixer = [this] { return std::any (song.mixer()); };
+        fxView.onChange = [this] { history.changed (std::any (song.mixer())); };
+        fxView.onTrack = [this] (int i) { selectTrack (i); };
+        fxView.title = [this] (int i) { return trackTitle (i); };
+        fxView.place = [this] { return playing ? song.position.load() : cue; };
+        fxView.say = [this] (const juce::String& s) { log (s); };
+        fxView.piece = [this] (int i) // the audio region selected in Tracce
+        {
+            if (const int t = songView.selTrack, k = songView.selRegion; t >= 0 && t < song.count && (i < 0 || i == t) && k >= 0 && k < song.tracks[(size_t) t]->audio.count)
+            { const auto& r = song.tracks[(size_t) t]->audio.regions[(size_t) k]; return std::pair { (double) r.start.load() / song.rate, (double) r.end() / song.rate }; }
+            return std::pair { 0.0, 0.0 };
+        };
         songView.onAddTrack = [this]
         {
             if (recording) { log ("Prima ferma la registrazione."); return; }
@@ -275,14 +289,14 @@ public:
         monitor.setFont (juce::Font (juce::Font::getDefaultMonospacedFontName(), 14.0f, juce::Font::plain));
 
         for (auto* c : std::initializer_list<juce::Component*> { &fileButton, &undoButton, &redoButton, &backButton, &playButton, &stopButton, &forwardButton, &recButton, &keysSource, &voiceSource,
-                                                                 &masterVolume, &tracksTab, &playlistTab, &editNotesButton, &voiceTab, &splitTab, &bpmSlider, &loopBars, &clickToggle, &loopToggle,
+                                                                 &masterVolume, &tracksTab, &playlistTab, &editNotesButton, &voiceTab, &fxTab, &splitTab, &bpmSlider, &loopBars, &clickToggle, &loopToggle,
                                                                  &keysBox, &presetBox, &savePresetButton, &allPadsButton, &learnPadsButton, &libraryButton, &loadInstrumentButton, &allControlsButton,
                                                                  &higherButton, &lowerButton, &keyboard, &pads, &detailsButton, &logButton, &settingsButton })
         {
             if (c != &keyboard) c->setWantsKeyboardFocus (false); // the computer keys keep playing the on-screen piano
             addAndMakeVisible (c);
         }
-        for (auto* c : std::initializer_list<juce::Component*> { &micButton, &songView, &playlistView, &grid, &roll, &voicePage, &voiceView, &splitView, // one view at a time
+        for (auto* c : std::initializer_list<juce::Component*> { &micButton, &songView, &playlistView, &grid, &roll, &voicePage, &voiceView, &splitView, &fxView, // one view at a time
                                                                  &patternBox, &patternMenuButton, &repeatBarButton, &rollButton, &quantizeButton, &gridBox, &barPicker, &voiceButton, &autotuneButton, &monitor })
         {
             c->setWantsKeyboardFocus (false);
@@ -476,7 +490,7 @@ public:
         { // tabs | tempo, bars, metronome, loop
             full.removeFromTop (10);
             auto bar = full.removeFromTop (44).reduced (side, 0);
-            for (auto* b : { &tracksTab, &playlistTab, &editNotesButton, &voiceTab, &splitTab })
+            for (auto* b : { &tracksTab, &playlistTab, &editNotesButton, &voiceTab, &fxTab, &splitTab })
             { b->setBounds (bar.removeFromLeft (Ui::widthOf (b->getButtonText(), strong) + 32)); bar.removeFromLeft (4); }
             for (auto* t : { &loopToggle, &clickToggle }) { t->setBounds (bar.removeFromRight (Ui::widthOf (t->getButtonText(), label) + 32)); bar.removeFromRight (16); }
             for (auto [s, name, w] : { std::tuple { &loopBars, juce::String ("Battute"), 138 }, std::tuple { &bpmSlider, "Velocit\xc3\xa0 (BPM)"_u, 138 } })
@@ -500,7 +514,7 @@ public:
         auto area = full.reduced (side, 0);
         songView.setBounds (area.withTrimmedTop (4));
         area.removeFromTop (8);
-        for (auto* c : std::initializer_list<juce::Component*> { &splitView, &voicePage, &monitor }) c->setBounds (area.withTrimmedBottom (12));
+        for (auto* c : std::initializer_list<juce::Component*> { &splitView, &fxView, &voicePage, &monitor }) c->setBounds (area.withTrimmedBottom (12));
         auto bar = area.removeFromTop (44); // the row above notes, playlist and voice: title and hint left, tools right
         area.removeFromTop (8);
         area.removeFromBottom (12);
@@ -610,7 +624,7 @@ public:
     }
 
     // One view at a time: 0 the tracks, 1 the notes of the selected track, 3 the playlist, 4 a song split into its elements,
-    // 5 the selected track's voice. In a song with patterns, Note edits the current pattern (PAT: it loops) and every other view plays the song.
+    // 5 the selected track's voice, 6 the effects. In a song with patterns, Note edits the current pattern (PAT: it loops) and every other view plays the song.
     void showView (int v)
     {
         if (v == 5 && view != 5) setVoiceSource (true);
@@ -618,11 +632,13 @@ public:
         monitor.setVisible (false);
         if (v != 4) preview.stop(); // its Stop button is there
         setPatMode (v == 1);
-        for (auto [b, n] : { std::pair<juce::Button*, int> { &tracksTab, 0 }, { &playlistTab, 3 }, { &editNotesButton, 1 }, { &voiceTab, 5 }, { &splitTab, 4 } })
+        for (auto [b, n] : { std::pair<juce::Button*, int> { &tracksTab, 0 }, { &playlistTab, 3 }, { &editNotesButton, 1 }, { &voiceTab, 5 }, { &fxTab, 6 }, { &splitTab, 4 } })
             b->setToggleState (v == n, juce::dontSendNotification);
         songView.setVisible (v == 0);
         playlistView.setVisible (v == 3);
         splitView.setVisible (v == 4);
+        fxView.setVisible (v == 6);
+        if (v == 6) fxView.follow (song.selected);
         grid.setVisible (v == 1 && ! rollOn);
         roll.setVisible (v == 1 && rollOn);
         barPicker.setVisible (v == 1 && ! rollOn);
@@ -833,6 +849,7 @@ private:
         songView.recordingNow = recording;
         if (voiceView.isVisible()) { voiceView.setPlayhead (moving ? pos : -1.0); voiceView.cue = cue; voiceView.repaint(); }
         if (splitView.isVisible()) splitView.setPlaying (preview.playing() ? previewFile : juce::File(), preview.part());
+        if (fxView.isVisible()) fxView.tick();
         if (roll.isVisible()) { roll.playhead = moving ? pos : cue; roll.repaint(); } // stopped: where Play starts
         if (playlistView.isVisible()) { playlistView.cueBar = cue / song.barSeconds(); playlistView.playheadBar = songView.playhead >= 0.0 ? songView.playhead / song.barSeconds() : -1.0; playlistView.repaint(); }
         if (const int s = moving && pos >= 0.0 ? (int) (pos / song.barSeconds() * Grid::steps) : -1; s != grid.playCell) { grid.playCell = s; grid.repaint(); }
@@ -1002,7 +1019,7 @@ private:
         // shortcut: latency = what the driver reports (buffer in + out + device latencies), not measured with a loopback cable
         juce::int64 shift = 0;
         if (auto* d = deviceManager.getCurrentAudioDevice())
-            shift = 2 * d->getCurrentBufferSizeSamples() + d->getInputLatencyInSamples() + d->getOutputLatencyInSamples();
+            shift = 2 * d->getCurrentBufferSizeSamples() + d->getInputLatencyInSamples() + d->getOutputLatencyInSamples() + song.latency();
         const auto len = song.voiceEnd.load() - shift;
         if (len < (juce::int64) (0.2 * currentRate)) { song.voiceTake.setSize (1, 0); log ("Non ho registrato niente: la traccia tiene la sua voce."); return; }
         juce::AudioBuffer<float> voice (1, (int) len);
@@ -1113,7 +1130,8 @@ private:
         song.bpm = bpm;
         const double factor = song.beatSeconds() / before;
         if (pats.empty()) for (auto& t : song.tracks) t->clip = Grid::retimed (t->clip, factor);
-        for (auto* steps : { &history.undos, &history.redos }) for (auto& s : *steps) s.clip = Grid::retimed (s.clip, factor);
+        for (auto* steps : { &history.undos, &history.redos }) for (auto& s : *steps) { s.clip = Grid::retimed (s.clip, factor); if (auto* m = std::any_cast<Song::Mixer> (&s.mixer)) m->retime (factor); }
+        if (song.usesFx()) { auto m = song.mixer(); m.retime (factor); song.setMixer (m); }
         cue *= factor;
         patternsChanged(); // patterns are kept in beats
         if (wasPlaying) resumeAt (juce::jmax (0.0, pos * factor));
@@ -1439,12 +1457,7 @@ private:
             if (src != nullptr) t.audio.tune = src->tune;
             if (src != nullptr && src->audio.isNotEmpty() && folder != juce::File())
                 if (const auto pool = loadAudio (wav, i); pool.getNumSamples() > 0)
-                {
-                    t.audio.append (pool);
-                    const int len = pool.getNumSamples();
-                    auto smp = [&] (double sec) { return sec < 0.0 ? len : (int) juce::jmin<juce::int64> (len, std::llround (sec * song.rate)); }; // -1: the end
-                    for (const auto& r : src->regions) t.audio.addRegion (std::llround (r[0] * song.rate), smp (r[1]), smp (r[2]), smp (r[3]), smp (r[4]));
-                }
+                    SongFile::placeAudio (t.audio, *src, pool, song.rate);
             // the saved path, else the same instrument (folder + file name) wherever the library is now, else the synth
             juce::File inst (src != nullptr && juce::File::isAbsolutePath (src->instrument) ? src->instrument : juce::String());
             if (src != nullptr && src->instrument.isNotEmpty() && ! inst.existsAsFile())
@@ -1458,6 +1471,7 @@ private:
                 instrumentFiles[(size_t) i] = juce::File();
             }
         }
+        SongFile::applyFx (l, song);
         bpmSlider.setValue (juce::roundToInt (l.bpm), juce::dontSendNotification);
         clickToggle.setToggleState (l.metronome, juce::dontSendNotification);
         masterVolume.setValue (l.master); // sends it to the song
@@ -3380,6 +3394,7 @@ private:
         Notes::History::Step s;
         const auto current = [this] (int t) { return song.tracks[(size_t) t]->clip; };
         if (! (redo ? history.redo (current, s) : history.undo (current, s))) { log (redo ? "Niente da ripetere." : "Niente da annullare."); return; }
+        if (const auto* m = std::any_cast<Song::Mixer> (&s.mixer)) { song.setMixer (*m); log (redo ? "Effetti: ripetuto." : "Effetti: annullato."); return; }
         setClip (s.track, s.clip, false);
         log ((redo ? "Ripetuto" : "Annullato") + juce::String (" nella traccia ") + juce::String (s.track + 1) + " (" + juce::String ((int) history.undos.size()) + " da annullare, "
              + juce::String ((int) history.redos.size()) + " da ripetere).");
@@ -3659,6 +3674,7 @@ private:
         showInstrumentName();
         loadRoll(); // songs and MIDI files land here after replacing the clips
         if (view == 5) showVoice (true);
+        if (view == 6) fxView.follow (i);
         repaint();
     }
 
@@ -3940,6 +3956,8 @@ private:
     juce::TextButton splitTab { "Split" };
     VoiceView voiceView { song };
     juce::TextButton voiceTab { "Voce" };
+    FxView fxView { song };
+    juce::TextButton fxTab { "Effetti" };
     std::shared_ptr<Separate::Job> splitJob; // the last one started; shared with its thread
     // shortcut: on hot-plug every input gets re-enabled, even ones the user switched off; track user choices if that annoys
     juce::MidiDeviceListConnection midiListener = juce::MidiDeviceListConnection::make ([this]

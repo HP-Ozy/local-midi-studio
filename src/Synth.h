@@ -573,11 +573,22 @@ public:
     // `in`: optional audio (num samples from 0, mono or stereo, e.g. a voice) mixed with the voices before effects and Volume
     void render (juce::AudioBuffer<float>& buf, int start, int num, const juce::MidiBuffer& midi, const juce::AudioBuffer<float>* in = nullptr)
     {
+        renderSound (buf, start, num, midi, in);
+        finish (buf, start, num);
+    }
+
+    // The two halves of render: the sound itself, then what is done to it. Song puts the track's effects chain (Fx.h) in between.
+    void renderSound (juce::AudioBuffer<float>& buf, int start, int num, const juce::MidiBuffer& midi, const juce::AudioBuffer<float>* in = nullptr)
+    {
         buf.clear (start, num);
         for (const auto meta : midi) // mod wheel is engine-wide, so notes started later get it too
             if (meta.getMessage().isControllerOfType (1)) params.modWheel = meta.getMessage().getControllerValue() / 127.0f;
         synth.renderNextBlock (buf, midi, start, num);
         if (in != nullptr) for (int c = 0; c < buf.getNumChannels(); ++c) buf.addFrom (c, start, *in, juce::jmin (c, in->getNumChannels() - 1), 0, num);
+    }
+
+    void finish (juce::AudioBuffer<float>& buf, int start, int num)
+    {
         applyEffects (buf, start, num);
         gainSmoothed.setTargetValue (params.gain);
         panSmoothed.setTargetValue (params.pan);

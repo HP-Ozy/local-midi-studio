@@ -231,6 +231,7 @@ The tests render the real engine without audio hardware and check tuning, clicks
 | [User guide](docs/USER_GUIDE.md) | The window, songs, MIDI, patterns, shortcuts, troubleshooting |
 | [Sound design](docs/SOUND_DESIGN.md) | The synth, presets, drum kits, sample libraries, MIDI Learn |
 | [Vocals](docs/VOCALS.md) | Recording a voice and correcting its pitch |
+| [Effects](docs/EFFECTS.md) | Chains, groups, comparing with the original, the command line |
 | [Stem separation](docs/STEM_SEPARATION.md) | Setup, use, speed and limits |
 
 ## Community

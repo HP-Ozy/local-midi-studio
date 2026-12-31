@@ -38,9 +38,10 @@ By contributing you agree that your work is released under the [GPL-3.0](LICENSE
 | A built-in preset | One line in `factory()`, in [`src/Presets.h`](src/Presets.h) |
 | A free library to download from the app | One line in `catalog()`, in [`src/Library.h`](src/Library.h): a ZIP with an `.sfz` inside, and a licence that allows it |
 | An instrument computed from formulas | [`tools/instruments.py`](tools/instruments.py) |
-| A synth control or an effect | The steps below |
+| An effect | A `Device` and one entry: [Effects](docs/EFFECTS.md#how-it-works) |
+| A synth control | The steps below |
 
-For a new control or effect:
+For a new control:
 
 1. In [`src/Synth.h`](src/Synth.h), add the parameter to `SynthParams` **and** to its `forEach`, with its range. Presets, songs and WAV export then include it.
 2. Use it in `Voice` if it acts on each note, or in `SynthEngine::applyEffects` if it acts on the whole track. Allocate memory only in `prepare`.
