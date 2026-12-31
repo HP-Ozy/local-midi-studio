@@ -325,11 +325,20 @@ static int runSong (const juce::File& f, const juce::File& wav)
     {
         auto& src = *l.tracks[i];
         auto& t = *song->tracks[i];
-        if (src.audio.isNotEmpty()) return fail ("tracks with a voice or audio files are exported only by the app");
         t.engine.params.copyFrom (src.params);
         t.clip = src.clip;
         t.mute = src.mute;
         t.solo = src.solo;
+        if (src.audio.isNotEmpty())
+        {
+            t.audio.rate = 48000.0;
+            t.audio.tune = src.tune;
+            auto file = f.getSiblingFile ("Audio").getChildFile (src.audio);
+            if (! file.existsAsFile()) file = f.getSiblingFile (src.audio);
+            const auto pool = readAudioFile (file, 48000.0, 1800.0);
+            if (pool.getNumSamples() == 0) return fail ("can't read " + file.getFullPathName());
+            SongFile::placeAudio (t.audio, src, pool, 48000.0);
+        }
         if (src.instrument.isEmpty()) continue;
         if (! juce::File::isAbsolutePath (src.instrument)) return fail ("instrument path is not absolute: " + src.instrument);
         juce::String err;
@@ -337,6 +346,8 @@ static int runSong (const juce::File& f, const juce::File& wav)
         if (inst == nullptr) return fail (src.instrument + ": " + err); // the app would fall back to the synth: here that would be the wrong sound
         t.engine.setInstrument (inst);
     }
+    song->bpm = l.bpm;
+    SongFile::applyFx (l, *song);
     const auto audio = song->mixdown (48000.0);
     if (audio.getNumSamples() == 0) return fail ("nothing to play");
     return writeWav (audio, 48000.0, wav) ? 0 : fail ("can't write " + wav.getFullPathName());

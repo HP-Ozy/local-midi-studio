@@ -10,6 +10,7 @@ For anyone who wants to change the code. To use the app, the [README](../README.
 | `src/Look.h` | Colours, fonts, how buttons and sliders are drawn; `"..."_u` for texts with accents |
 | `src/Synth.h` | The synth, the sample player and the effects of one track |
 | `src/Song.h` | Up to 16 tracks played together: mute/solo, count-in, metronome, master, mixdown |
+| `src/FxDsp.h`, `src/Fx.h`, `src/FxLab.h`, `src/FxView.h` | The [effects](EFFECTS.md): algorithms, chains, laboratory, Effetti tab |
 | `src/SongFile.h`, `src/Presets.h` | Songs (`.lmsong`) and presets: JSON, checked before it is used |
 | `src/Patterns.h`, `src/Notes.h`, `src/Grid.h` | Patterns and playlist, note editing, the grid of the Note tab |
 | `src/Recording.h` | Takes, audio clips, MIDI files, WAV export |
@@ -20,6 +21,7 @@ For anyone who wants to change the code. To use the app, the [README](../README.
 | `tools/instruments.py` | Computes the instrument packs: `cassa`, `buio`, `pista`, `phonk`, `flusso`, `caraibi`, `bisca` |
 | `src/MidiQueue.h`, `src/MidiMap.h` | MIDI input to the audio thread, MIDI Learn |
 | `tests/RenderTest.cpp` | Tests of the real engine, without audio hardware |
+| `tools/RitmoFx.cpp` | The effects from the command line, with their tests |
 
 ## Rules for the sound
 
@@ -27,10 +29,10 @@ For anyone who wants to change the code. To use the app, the [README](../README.
 2. **Clips change only while the transport is stopped.** Use `whileStopped()` or `setClip()`: they stop, change and resume from the same place.
 3. **No clicks.** Every level that changes is smoothed, every start and stop is faded.
 4. **Recordings are never altered.** Autotune writes a second copy; the original stays.
-5. **Measure.** A change to the sound comes with a test in `tests/RenderTest.cpp` that fails without it.
+5. **Measure.** A change to the sound comes with a test in `tests/RenderTest.cpp` (effects: `tools/RitmoFx.cpp`) that fails without it.
 6. **Song files stay compatible.** New fields are optional and checked when read.
 
-Signal path of a track: oscillators or samples → envelope → filter → effects → drive, volume, pan. The tracks are then summed, scaled by the master volume and passed through a safety clip.
+Signal path of a track: oscillators or samples → envelope → filter → effects chain → built-in effects → drive, volume, pan. The tracks then go to the groups or the master, through the master's effects, scaled by the master volume and passed through a safety clip.
 
 A comment starting with `shortcut:` marks a known limit and says when to lift it.
 

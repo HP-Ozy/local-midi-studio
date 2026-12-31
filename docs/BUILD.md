@@ -17,8 +17,10 @@ The app lands in `build/LocalMIDIStudio_artefacts/Release/`. `tests/RenderTest.c
 - `RenderTest <folder>` writes short WAVs to listen to
 - `RenderTest --stress 30` runs a silent 30-minute real-time stress test on the default audio device
 - `RenderTest --probe <file.sfz|file.mid>` checks that a library loads and plays, or lists the parts of a MIDI file
-- `RenderTest --song <file.lmsong> <out.wav>` exports a song without opening the app (no voice or audio-file tracks)
+- `RenderTest --song <file.lmsong> <out.wav>` exports a song without opening the app
 - `RenderTest --split <song> <new folder>` splits a song like the Split tab, the first-time download included
+
+`RitmoFx --test` checks the [effects](EFFECTS.md): `ctest` runs it too.
 
 On Windows build from PowerShell: from Git Bash `juceaide.exe` can stop with 0xc0000139, because it finds another DLL first.
 

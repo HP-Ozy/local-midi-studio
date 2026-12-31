@@ -12,6 +12,8 @@
 //   "autotuneNotes":[[from,to,note],...] are the notes chosen by hand, in seconds of the WAV.
 //   "patterns":[{"name","bars","parts":[[[beats,b0,b1,b2],...] per track]}],"playlist":[[pattern,lane,bar],...]} (optional).
 // With patterns, each track's "events" are the compiled playlist: an app without patterns still plays the song.
+// A track's optional "fx" (Fx::toVar), "output" (1-4: a group instead of the master) and "sends" ([A,B,C,D], 0..1); the song's
+// "buses":[{"gain","fx"} x4] and "masterFx".
 // Files may be hand-edited: loading validates everything into a separate copy first, so a bad file never leaves a
 // half-loaded song.
 namespace SongFile
@@ -52,6 +54,14 @@ inline juce::String toJson (Song& song, const std::array<juce::File, Song::maxTr
         o->setProperty ("mute", t.mute.load());
         o->setProperty ("solo", t.solo.load());
         o->setProperty ("events", events);
+        if (! t.fx.empty()) o->setProperty ("fx", Fx::toVar (t.fx.chain()));
+        if (t.output >= 0) o->setProperty ("output", t.output + 1);
+        if (std::any_of (t.sends.begin(), t.sends.end(), [] (auto& s) { return s > 0.0f; }))
+        {
+            juce::Array<juce::var> sends;
+            for (auto& s : t.sends) sends.add (s.load());
+            o->setProperty ("sends", sends);
+        }
         if (t.audio.tune.mode > 0 || t.audio.tune.key > 0) o->setProperty ("autotune", juce::Array<juce::var> { t.audio.tune.mode, t.audio.tune.key });
         if (notes && ! t.audio.tune.fixed.empty())
         {
@@ -80,6 +90,19 @@ inline juce::String toJson (Song& song, const std::array<juce::File, Song::maxTr
     root->setProperty ("master", song.master.load());
     root->setProperty ("selected", song.selected.load());
     root->setProperty ("tracks", tracks);
+    if (! song.masterFx.empty()) root->setProperty ("masterFx", Fx::toVar (song.masterFx.chain()));
+    if (std::any_of (song.buses.begin(), song.buses.end(), [] (auto& b) { return ! b.fx.empty() || b.gain != 1.0f; }))
+    {
+        juce::Array<juce::var> buses;
+        for (auto& b : song.buses)
+        {
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("gain", b.gain.load());
+            o->setProperty ("fx", Fx::toVar (b.fx.chain()));
+            buses.add (juce::var (o));
+        }
+        root->setProperty ("buses", buses);
+    }
     if (pats)
     {
         juce::Array<juce::var> list, playlist;
@@ -102,14 +125,43 @@ inline juce::String toJson (Song& song, const std::array<juce::File, Song::maxTr
 
 struct Loaded // a fully validated song, applied by the caller while the transport is stopped
 {
-    struct Track { SynthParams params; juce::MidiMessageSequence clip; juce::String name, instrument, audio; std::vector<std::array<double, 5>> regions; Autotune::Settings tune; bool mute = false, solo = false; };
+    struct Track { SynthParams params; juce::MidiMessageSequence clip; juce::String name, instrument, audio; std::vector<std::array<double, 5>> regions; Autotune::Settings tune; bool mute = false, solo = false; Fx::Chain fx; int output = -1; std::array<float, Song::busCount> sends {}; };
     std::vector<std::unique_ptr<Track>> tracks;
     Patterns::Set patterns; // empty: a song without patterns
     double bpm = 120.0;
     bool metronome = true;
     float master = 1.0f;
     int selected = 0;
+    Fx::Chain masterFx;
+    std::array<Fx::Chain, Song::busCount> busFx;
+    std::array<float, Song::busCount> busGain { 1, 1, 1, 1 };
 };
+
+// A loaded track's audio file, already read, with its regions. Transport stopped.
+inline void placeAudio (AudioClip& a, const Loaded::Track& src, const juce::AudioBuffer<float>& pool, double rate)
+{
+    a.append (pool);
+    const int len = pool.getNumSamples();
+    auto smp = [&] (double sec) { return sec < 0.0 ? len : (int) juce::jmin<juce::int64> (len, std::llround (sec * rate)); }; // -1: the end
+    for (const auto& r : src.regions) a.addRegion (std::llround (r[0] * rate), smp (r[1]), smp (r[2]), smp (r[3]), smp (r[4]));
+}
+
+// Every chain, group and send of a loaded song into the one that plays.
+inline void applyFx (const Loaded& l, Song& song)
+{
+    for (size_t i = 0; i < song.tracks.size(); ++i)
+    {
+        auto& t = *song.tracks[i];
+        const auto* src = i < l.tracks.size() ? l.tracks[i].get() : nullptr;
+        t.fx.set (src != nullptr ? src->fx : Fx::Chain());
+        t.fx.compare = false;
+        t.output = src != nullptr ? src->output : -1;
+        for (size_t b = 0; b < t.sends.size(); ++b) t.sends[b] = src != nullptr ? src->sends[b] : 0.0f;
+    }
+    for (size_t b = 0; b < song.buses.size(); ++b) { song.buses[b].fx.set (l.busFx[b]); song.buses[b].fx.compare = false; song.buses[b].gain = l.busGain[b]; }
+    song.masterFx.set (l.masterFx);
+    song.masterFx.compare = false;
+}
 
 // [[time,b0,b1,b2],...] -> seq. Returns an error message (empty on success).
 inline juce::String readEvents (const juce::var& events, juce::MidiMessageSequence& seq)
@@ -165,6 +217,12 @@ inline juce::String parse (const juce::String& text, Loaded& out)
         t->instrument = tv["instrument"].toString();
         t->mute = tv["mute"];
         t->solo = tv["solo"];
+        if (tv.hasProperty ("fx"))
+            if (const auto e = Fx::fromVar (tv["fx"], t->fx, Song::maxTracks); e.isNotEmpty()) return "track " + juce::String (i + 1) + ": " + e;
+        t->output = juce::jlimit (0, Song::busCount, (int) tv.getProperty ("output", 0)) - 1;
+        if (const auto* s = tv["sends"].getArray())
+            for (int b = 0; b < juce::jmin (Song::busCount, s->size()); ++b)
+                if (const double x = (*s)[b]; std::isfinite (x)) t->sends[(size_t) b] = (float) juce::jlimit (0.0, 1.0, x);
         t->audio = tv["audio"].toString();
         if (t->audio.isNotEmpty() && (juce::File::createLegalFileName (t->audio) != t->audio || ! t->audio.endsWithIgnoreCase (".wav")))
             return "track " + juce::String (i + 1) + ": audio must be a .wav file name next to the song"; // no paths: a song can't point elsewhere
@@ -205,6 +263,17 @@ inline juce::String parse (const juce::String& text, Loaded& out)
         if (const auto e = readEvents (tv["events"], t->clip); e.isNotEmpty()) return "track " + juce::String (i + 1) + ": " + e;
         out.tracks.push_back (std::move (t));
     }
+    if (root.hasProperty ("masterFx"))
+        if (const auto e = Fx::fromVar (root["masterFx"], out.masterFx, Song::maxTracks); e.isNotEmpty()) return "master: " + e;
+    if (const auto* buses = root["buses"].getArray())
+        for (int b = 0; b < juce::jmin (Song::busCount, buses->size()); ++b)
+        {
+            const auto where = "group " + juce::String::charToString ('A' + b) + ": ";
+            if (const auto e = Fx::fromVar ((*buses)[b]["fx"], out.busFx[(size_t) b], Song::maxTracks); e.isNotEmpty()) return where + e;
+            const double g = (*buses)[b].getProperty ("gain", 1.0);
+            if (! std::isfinite (g)) return where + "invalid gain";
+            out.busGain[(size_t) b] = (float) juce::jlimit (0.0, 2.0, g);
+        }
     if (const auto* list = root["patterns"].getArray())
     {
         for (const auto& pv : *list)

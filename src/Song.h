@@ -2,6 +2,7 @@
 #include "Synth.h"
 #include "MidiQueue.h"
 #include "Recording.h"
+#include "Fx.h"
 
 // Which incoming (channel, note) is a drum pad and which kit sound it plays. The GUI writes it (learn / assign),
 // the audio thread reads it: plain atomics, no lock.
@@ -36,6 +37,7 @@ private:
 struct Song
 {
     static constexpr int maxTracks = 16; // shortcut: fixed and built up front (no allocation when adding); raise if needed
+    static constexpr int busCount = 4;   // groups A-D: a track can play into one instead of the master (group), or send it a part (send/return)
 
     struct Track
     {
@@ -48,6 +50,24 @@ struct Song
         juce::AudioBuffer<float> scratch;
         AudioClip audio;                             // recorded voice or dropped file, at `rate`
         juce::AudioBuffer<float> in;                 // audio thread: this block of `audio`
+        const AudioClip* borrowed = nullptr;         // offline copies play the original's audio
+        const AudioClip& sound() const { return borrowed != nullptr ? *borrowed : audio; }
+
+        Fx::Rack fx;                                 // between the sound and its built-in effects and Volume
+        std::atomic<int> output { -1 };              // -1 the master, else a group
+        std::array<std::atomic<float>, busCount> sends {}; // 0..1 of what comes out of the track, after Volume
+        juce::AudioBuffer<float> raw;                // audio thread: this block before the effects, for sidechains
+        Fx::Ring late[2];                            // audio thread: waits for the tracks with slower effects
+        std::array<Fx::Ramp, busCount> sendRamps;
+    };
+
+    struct Bus
+    {
+        Fx::Rack fx;
+        std::atomic<float> gain { 1.0f };
+        juce::AudioBuffer<float> buf;
+        Fx::Ring late[2];
+        Fx::Ramp ramp;
     };
 
     Song() { for (auto& t : tracks) t = std::make_unique<Track>(); }
@@ -63,8 +83,22 @@ struct Song
             t->scratch.setSize (2, juce::jmax (maxBlock, 1));
             t->midi.ensureSize (MidiQueue::capacity * 16);
             t->in.setSize (2, juce::jmax (maxBlock, 1));
+            t->raw.setSize (2, juce::jmax (maxBlock, 1));
             t->audio.rate = sampleRate;
+            t->fx.prepare (sampleRate);
+            for (auto& d : t->late) d.prepare (maxLate);
+            t->sendRamps = {};
         }
+        for (auto& b : buses)
+        {
+            b.fx.prepare (sampleRate);
+            b.buf.setSize (2, juce::jmax (maxBlock, 1));
+            for (auto& d : b.late) d.prepare (maxLate);
+            b.ramp = {};
+        }
+        masterFx.prepare (sampleRate);
+        clickLate.prepare (maxLate);
+        spare.setSize (2, juce::jmax (maxBlock, 1));
     }
 
     double beatSeconds() const { return 60.0 / juce::jlimit (30.0, 300.0, bpm.load()); }
@@ -101,7 +135,12 @@ struct Song
                 for (t->idx = 0; t->idx < t->clip.getNumEvents() && std::llround (t->clip.getEventTime (t->idx) * rate) < pos;) ++t->idx;
         }
         audioRunning = running;
-        if (running) songZeroWall = nowWall - (double) (pos + n - 1) / rate; // MidiQueue puts an event from time a at n-1-(now-a)*rate
+        int trackLate = 0, busLate = 0; // effects that take time: everything waits for the slowest, so the song stays together
+        unsigned keyed = masterFx.keys();
+        for (int i = 0; i < count; ++i) { trackLate = juce::jmax (trackLate, tracks[(size_t) i]->fx.latency()); keyed |= tracks[(size_t) i]->fx.keys(); }
+        for (auto& b : buses) { busLate = juce::jmax (busLate, b.fx.latency()); keyed |= b.fx.keys(); }
+        const int allLate = trackLate + busLate + masterFx.latency();
+        if (running) songZeroWall = nowWall - (double) (pos + n - 1 - allLate) / rate; // MidiQueue puts an event from time a at n-1-(now-a)*rate
 
         bool anySolo = false;
         for (int i = 0; i < count; ++i) anySolo |= tracks[(size_t) i]->solo.load();
@@ -111,6 +150,7 @@ struct Song
         for (int i = 0; i < count; ++i)
         {
             auto& t = *tracks[(size_t) i];
+            keyOf[i][0] = keyOf[i][1] = nullptr;
             if (t.scratch.getNumSamples() < n) continue; // not prepared for this block size (never in practice)
             t.midi.clear();
             if (i == sel) t.midi.addEvents (live, 0, n, 0);
@@ -128,19 +168,84 @@ struct Song
                     t.idx = addEventsInRange (t.clip, 0, 0, n - cut, rate, t.midi, cut);
                 }
             }
-            if (running && L > 0 && i == rec) loopOverdub (t.midi, L, cut, n, i == sel ? &live : nullptr, i == padTrack ? padLive : nullptr);
+            if (running && L > 0 && i == rec) loopOverdub (t.midi, L, cut, n, i == sel ? &live : nullptr, i == padTrack ? padLive : nullptr, allLate);
             const juce::AudioBuffer<float>* in = nullptr;
-            if (running && i != voiceTrack.load() && ! t.audio.empty() && t.in.getNumSamples() >= n) // a voice take doesn't play the old voice
+            if (running && i != voiceTrack.load() && ! t.sound().empty() && t.in.getNumSamples() >= n) // a voice take doesn't play the old voice
             {
                 t.in.clear (0, n);
-                t.audio.addTo (t.in, 0, n, pos, rate, L);
+                t.sound().addTo (t.in, 0, n, pos, rate, L);
                 in = &t.in;
             }
-            t.engine.render (t.scratch, 0, n, t.midi, in);
-            if (t.mute || (anySolo && ! t.solo)) continue; // still rendered, so envelopes stay consistent when unmuted
-            for (int c = 0; c < out.getNumChannels(); ++c) out.addFrom (c, start, t.scratch, juce::jmin (c, 1), 0, n);
+            t.engine.renderSound (t.scratch, 0, n, t.midi, in);
+            if ((keyed >> i & 1) != 0) for (int c = 0; c < 2; ++c) { t.raw.copyFrom (c, 0, t.scratch, c, 0, n); keyOf[i][c] = t.raw.getReadPointer (c); }
         }
 
+        // Second pass: every sidechain can now hear every track before its effects, whatever the order.
+        auto moment = [&] (int behind)
+        {
+            Fx::Moment m;
+            m.bpm = bpm.load(); m.running = running; m.keys = keyOf; m.keyLate = behind;
+            m.loop = (double) L / rate; m.again = loopBase > 0;
+            m.time = (double) (pos - behind) / rate;
+            return m;
+        };
+        for (auto& b : buses) if (b.buf.getNumSamples() >= n) b.buf.clear (0, n);
+        for (int i = 0; i < count; ++i)
+        {
+            auto& t = *tracks[(size_t) i];
+            if (t.scratch.getNumSamples() < n) continue;
+            t.fx.process (t.scratch.getWritePointer (0), t.scratch.getWritePointer (1), n, moment (0));
+            t.engine.finish (t.scratch, 0, n);
+            if (onlyTrack >= 0 ? i != onlyTrack : (t.mute || (anySolo && ! t.solo)))
+            {
+                if (allLate > 0) for (int c = 0; c < 2; ++c) for (int k = 0; k < n; ++k) t.late[c].push (0.0f); // unmuted later: no old sound
+                continue; // still rendered, so envelopes stay consistent when unmuted
+            }
+            const int wait = trackLate - t.fx.latency(), to = t.output.load();
+            if (allLate > 0) for (int c = 0; c < 2; ++c) for (int k = 0; k < n; ++k) t.late[c].push (t.scratch.getSample (c, k));
+            auto fetch = [&] (int d) // the track as it was d samples ago, in scratch
+            {
+                if (allLate > 0) for (int c = 0; c < 2; ++c) for (int k = 0; k < n; ++k) t.scratch.setSample (c, k, t.late[c].back (juce::jmin (d, maxLate - n) + n - 1 - k));
+            };
+            if (onlyTrack < 0)
+            {
+                fetch (wait);
+                for (size_t b = 0; b < buses.size(); ++b)
+                {
+                    t.sendRamps[b].to (t.sends[b].load() + (to == (int) b ? 1.0f : 0.0f), n);
+                    if (t.sendRamps[b].last == 0.0f && t.sendRamps[b].step == 0.0f) continue;
+                    for (int k = 0; k < n; ++k) { const float g = t.sendRamps[b].next(); for (int c = 0; c < 2; ++c) buses[b].buf.addSample (c, k, g * t.scratch.getSample (c, k)); }
+                }
+                if (to >= 0 || onlyBus >= 0) continue;
+            }
+            fetch (wait + busLate);
+            for (int c = 0; c < out.getNumChannels(); ++c) out.addFrom (c, start, t.scratch, juce::jmin (c, 1), 0, n);
+        }
+        for (int b = 0; b < busCount && onlyTrack < 0; ++b)
+        {
+            auto& u = buses[(size_t) b];
+            if (u.buf.getNumSamples() < n) continue;
+            u.fx.process (u.buf.getWritePointer (0), u.buf.getWritePointer (1), n, moment (trackLate));
+            u.ramp.to (u.gain.load(), n);
+            const int wait = busLate - u.fx.latency();
+            for (int k = 0; k < n; ++k)
+            {
+                const float g = u.ramp.next();
+                for (int c = 0; c < 2; ++c)
+                {
+                    float x = g * u.buf.getSample (c, k);
+                    if (busLate > 0) { u.late[c].push (x); x = u.late[c].back (wait); }
+                    if (c < out.getNumChannels() && (onlyBus < 0 || onlyBus == b)) out.addSample (c, start + k, x);
+                }
+            }
+        }
+        if (onlyTrack >= 0 || onlyBus >= 0) { pos += running ? n : 0; return; } // a stem: as it reaches the master, nothing after
+        if (! masterFx.empty() && spare.getNumSamples() >= n)
+        {
+            float* right = spare.getWritePointer (1); // a mono output still needs two channels here
+            if (out.getNumChannels() > 1) right = out.getWritePointer (1, start); else spare.copyFrom (1, 0, out, 0, start, n);
+            masterFx.process (out.getWritePointer (0, start), right, n, moment (trackLate + busLate));
+        }
         if (const int v = voiceTrack.load(); running && v >= 0 && mic != nullptr) // voice take: the mic, placed on the song's timeline
         {
             auto* w = voiceTake.getWritePointer (0);
@@ -155,14 +260,17 @@ struct Song
             for (int i = 0; i < n; ++i)
             {
                 const auto p = L > 0 && pos + i >= L ? pos + i - L : pos + i;
+                float click = 0;
                 if (beat > 0 && p % beat == 0) { clickLeft = (int) (0.03 * rate); clickHz = (p / beat) % 4 == 0 ? 1500.0 : 1000.0; clickPhase = 0; }
                 if (clickLeft > 0)
                 {
                     const float v = 0.25f * (float) std::sin (clickPhase) * (float) clickLeft / (float) (0.03 * rate);
                     clickPhase += juce::MathConstants<double>::twoPi * clickHz / rate;
                     --clickLeft;
-                    for (int c = 0; c < out.getNumChannels(); ++c) out.addSample (c, start + i, v);
+                    if (allLate == 0) { for (int c = 0; c < out.getNumChannels(); ++c) out.addSample (c, start + i, v); }
+                    else click = v;
                 }
+                if (allLate > 0) { clickLate.push (click); for (int c = 0; c < out.getNumChannels(); ++c) out.addSample (c, start + i, clickLate.back (juce::jmin (allLate, maxLate - 1))); }
             }
         }
 
@@ -189,7 +297,7 @@ struct Song
 
     // Loop recording, audio thread: plays this take's earlier passes into `midi`, then stores what is played live now
     // (absolute sample position since bar 1 of the first pass) in the preallocated loopTake. No allocation, no lock.
-    void loopOverdub (juce::MidiBuffer& midi, juce::int64 L, int cut, int n, const juce::MidiBuffer* live, const juce::MidiBuffer* pads)
+    void loopOverdub (juce::MidiBuffer& midi, juce::int64 L, int cut, int n, const juce::MidiBuffer* live, const juce::MidiBuffer* pads, int late = 0)
     {
         const auto pass = loopBase / L;
         const int stored = loopCount.load();
@@ -208,8 +316,8 @@ struct Song
                 for (const auto meta : *b)
                 {
                     const auto& m = meta.getMessage();
-                    const auto at = pos + meta.samplePosition;
-                    if (at < 0 || k >= loopTakeMax || m.getRawDataSize() > 3
+                    const auto at = pos + meta.samplePosition - late; // played to what is heard, which is that much behind
+                    if (loopBase + at < 0 || k >= loopTakeMax || m.getRawDataSize() > 3
                         || ! (m.isNoteOnOrOff() || m.isController() || m.isPitchWheel() || m.isChannelPressure())) continue; // count-in, full
                     auto& e = loopTake[(size_t) k++];
                     e.pos = loopBase + at;
@@ -228,6 +336,16 @@ struct Song
         auto& t = *tracks[(size_t) --count];
         t.engine.params.copyFrom (SynthParams());
         t.engine.setInstrument (nullptr);
+        t.fx.set ({});
+        t.output = -1;
+        for (auto& s : t.sends) s = 0.0f;
+        eachRack ([i] (Fx::Rack& r) // sidechains name tracks by number
+        {
+            auto c = r.chain();
+            bool moved = false;
+            for (auto& s : c) if (s.key >= i) { s.key = s.key == i ? -1 : s.key - 1; moved = true; }
+            if (moved) r.set (std::move (c));
+        });
         t.clip.clear();
         t.audio.clear();
         t.name.clear();
@@ -244,16 +362,31 @@ struct Song
         return e;
     }
 
+    bool audible (int i) const
+    {
+        bool anySolo = false;
+        for (int k = 0; k < count; ++k) anySolo |= tracks[(size_t) k]->solo.load();
+        const auto& t = *tracks[(size_t) i];
+        return ! t.mute && (! anySolo || t.solo) && (t.clip.getNumEvents() > 0 || ! t.audio.empty());
+    }
+
+    // One track alone, offline, as it reaches the master (its effects and Volume in, the master's not).
+    juce::AudioBuffer<float> stem (int i, double sampleRate) const
+    {
+        auto& t = *tracks[(size_t) i];
+        if (! t.fx.empty()) return bounce (sampleRate, i);
+        return renderOffline (t.clip, t.engine.params, sampleRate, t.engine.instrument(), &t.audio); // shortcut: audio assumed at sampleRate (= rate)
+    }
+
     // Offline mixdown of the audible tracks with the same engines' settings (no metronome).
     juce::AudioBuffer<float> mixdown (double sampleRate) const
     {
-        bool anySolo = false;
-        for (int i = 0; i < count; ++i) anySolo |= tracks[(size_t) i]->solo.load();
+        if (usesFx()) return bounce (sampleRate);
         juce::AudioBuffer<float> mix (2, 0);
         for (int i = 0; i < count; ++i)
         {
             auto& t = *tracks[(size_t) i];
-            if (t.mute || (anySolo && ! t.solo) || (t.clip.getNumEvents() == 0 && t.audio.empty())) continue;
+            if (! audible (i)) continue;
             const auto part = renderOffline (t.clip, t.engine.params, sampleRate, t.engine.instrument(), &t.audio); // shortcut: audio assumed at sampleRate (= rate)
             if (part.getNumSamples() > mix.getNumSamples()) mix.setSize (2, part.getNumSamples(), true, true);
             for (int c = 0; c < 2; ++c) mix.addFrom (c, 0, part, c, 0, part.getNumSamples());
@@ -262,6 +395,105 @@ struct Song
             for (int i = 0; i < mix.getNumSamples(); ++i) mix.setSample (c, i, SynthEngine::safetyClip (mix.getSample (c, i) * master.load()));
         return mix;
     }
+
+    template <typename F> void eachRack (F f) { for (auto& t : tracks) f (t->fx); for (auto& b : buses) f (b.fx); f (masterFx); }
+
+    // Anything the plain mixdown doesn't know: chains, groups, sends.
+    bool usesFx() const
+    {
+        bool any = ! masterFx.empty();
+        for (int i = 0; i < count; ++i)
+        {
+            const auto& t = *tracks[(size_t) i];
+            any |= ! t.fx.empty() || t.output >= 0;
+            for (auto& s : t.sends) any |= s > 0.0f;
+        }
+        return any;
+    }
+    // before: as it arrives at its own effects, without them.
+    // Offline with the very code that plays live: a copy of the song, run from 0. track / bus >= 0: that one alone, as it reaches the master.
+    juce::AudioBuffer<float> bounce (double sampleRate, int track = -1, int bus = -1, bool before = false) const
+    {
+        auto s = std::make_unique<Song>();
+        s->count = count.load(); s->bpm = bpm.load(); s->master = master.load(); s->metronome = false;
+        s->onlyTrack = track; s->onlyBus = bus;
+        double end = 0, tail = 0, busTail = 0;
+        for (int i = 0; i < count; ++i)
+        {
+            const auto& a = *tracks[(size_t) i];
+            auto& b = *s->tracks[(size_t) i];
+            b.engine.params.copyFrom (a.engine.params);
+            b.engine.setInstrument (a.engine.instrument());
+            b.clip = a.clip;
+            b.borrowed = &a.audio; // shortcut: audio assumed at sampleRate (= rate)
+            b.mute = a.mute.load(); b.solo = a.solo.load(); b.output = a.output.load();
+            for (size_t k = 0; k < a.sends.size(); ++k) b.sends[k] = a.sends[k].load();
+            if (! before || i != track) b.fx.set (a.fx.chain());
+            if (track >= 0 ? i != track : ! audible (i)) continue;
+            end = juce::jmax (end, a.clip.getEndTime(), (double) a.audio.end() / sampleRate);
+            tail = juce::jmax (tail, a.engine.params.release.load() + a.fx.tail (bpm));
+        }
+        for (size_t b = 0; b < buses.size(); ++b) { if (! before || (int) b != bus) s->buses[b].fx.set (buses[b].fx.chain()); s->buses[b].gain = buses[b].gain.load(); busTail = juce::jmax (busTail, buses[b].fx.tail (bpm)); }
+        if (! before || track >= 0 || bus >= 0) s->masterFx.set (masterFx.chain());
+        if (track < 0) tail += busTail + masterFx.tail (bpm);
+        if (end <= 0) return { 2, 0 };
+        s->prepare (sampleRate, 512);
+        const int late = s->latency() - (track < 0 && bus < 0 ? 0 : s->masterFx.latency());
+        const int total = (int) ((end + tail + 0.5) * sampleRate);
+        juce::AudioBuffer<float> out (2, total), block (2, 512);
+        const juce::MidiBuffer none;
+        s->run = true;
+        for (int p = 0; p < total + late; p += 512)
+        {
+            s->render (block, 0, 512, none, 0.0);
+            for (int k = juce::jmax (0, late - p); k < 512 && p + k - late < total; ++k) for (int c = 0; c < 2; ++c) out.setSample (c, p + k - late, block.getSample (c, k));
+        }
+        return out;
+    }
+
+    // Every chain, group and send at once, for Undo.
+    struct Mixer
+    {
+        std::array<Fx::Chain, maxTracks + busCount + 1> fx; // tracks, groups, master
+        std::array<int, maxTracks> output {};
+        std::array<std::array<float, busCount>, maxTracks> sends {};
+        std::array<float, busCount> gain {};
+        void retime (double factor) // the tempo changed: what is drawn stays on its bars
+        {
+            for (auto& c : fx) for (auto& s : c) { for (auto& l : s.lanes) for (auto& p : l.points) p.first *= factor; for (auto& p : s.spans) { p.first *= factor; p.second *= factor; } }
+        }
+    };
+    Fx::Rack& rackAt (size_t i) { return i < maxTracks ? tracks[i]->fx : i < maxTracks + busCount ? buses[i - maxTracks].fx : masterFx; }
+    Mixer mixer()
+    {
+        Mixer m;
+        for (size_t i = 0; i < m.fx.size(); ++i) m.fx[i] = rackAt (i).chain();
+        for (size_t i = 0; i < maxTracks; ++i) { m.output[i] = tracks[i]->output; for (size_t b = 0; b < busCount; ++b) m.sends[i][b] = tracks[i]->sends[b]; }
+        for (size_t b = 0; b < busCount; ++b) m.gain[b] = buses[b].gain;
+        return m;
+    }
+    void setMixer (const Mixer& m)
+    {
+        for (size_t i = 0; i < m.fx.size(); ++i) if (! m.fx[i].empty() || ! rackAt (i).empty()) rackAt (i).set (m.fx[i]);
+        for (size_t i = 0; i < maxTracks; ++i) { tracks[i]->output = m.output[i]; for (size_t b = 0; b < busCount; ++b) tracks[i]->sends[b] = m.sends[i][b]; }
+        for (size_t b = 0; b < busCount; ++b) buses[b].gain = m.gain[b];
+    }
+
+    int latency() const // samples the effects put between playing and hearing
+    {
+        int a = 0, b = 0;
+        for (int i = 0; i < count; ++i) a = juce::jmax (a, tracks[(size_t) i]->fx.latency());
+        for (auto& u : buses) b = juce::jmax (b, u.fx.latency());
+        return a + b + masterFx.latency();
+    }
+
+    static constexpr int maxLate = 1 << 15; // samples of effects latency the song can line up
+    std::array<Bus, busCount> buses;
+    Fx::Rack masterFx;                      // before the master volume
+    int onlyTrack = -1, onlyBus = -1;       // offline copies (bounce)
+    const float* keyOf[maxTracks][2] {};    // audio thread: each track before its effects, this block
+    juce::AudioBuffer<float> spare;
+    Fx::Ring clickLate;
 
     std::array<std::unique_ptr<Track>, maxTracks> tracks;
     std::atomic<int> count { 1 }, selected { 0 }, recordTrack { -1 };

@@ -17,7 +17,7 @@ Everything you can do in the window, tab by tab. New here? The [Quick Start](../
 - [Where your files are](#where-your-files-are)
 - [Problems and latency](#problems-and-latency)
 
-More guides: [Sound design](SOUND_DESIGN.md) · [Vocals](VOCALS.md) · [Stem separation](STEM_SEPARATION.md)
+More guides: [Sound design](SOUND_DESIGN.md) · [Vocals](VOCALS.md) · [Effects](EFFECTS.md) · [Stem separation](STEM_SEPARATION.md)
 
 ## What you need
 
@@ -34,7 +34,7 @@ More guides: [Sound design](SOUND_DESIGN.md) · [Vocals](VOCALS.md) · [Stem sep
 | Area | What's in it |
 |---|---|
 | **Top bar** | **File**, undo and redo, back / **Ascolta** (play; **Pausa** while playing) / stop / forward, the place in the song (bar . beat), **Registra** (record) with its source, **Tastiera** (keyboard) or **Voce** (voice), and **Volume generale** (master volume). |
-| **Tabs** | **Tracce** (tracks), **Playlist** (loops arranged into a song), **Note** (the notes of the selected track), **Voce** (voice and autotune), **Split** (take a song apart). On the right: **Velocità (BPM)** (tempo), **Battute** (bars), **Metronomo** and **Ripeti in loop** (loop). |
+| **Tabs** | **Tracce** (tracks), **Playlist** (loops arranged into a song), **Note** (the notes of the selected track), **Voce** (voice and autotune), **Effetti** ([effects](EFFECTS.md)), **Split** (take a song apart). On the right: **Velocità (BPM)** (tempo), **Battute** (bars), **Metronomo** and **Ripeti in loop** (loop). |
 | **Sound panel** | The selected track's instrument, presets and 7 main controls, each with what it does written under it. **Tutti i controlli** shows every knob. Below: the piano, or the pads if the drum track is selected. |
 | **Bottom bar** | Whether the sound is working, the headphones and microphone in use, the delay, the last message. **Dettagli tecnici** adds the numbers, **Log** shows every message. |
 
